@@ -99,7 +99,7 @@ class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
         rejected = b"Invalid command or fail to execute.\r\n$$\r\nPYTES>"
         stream = ConsoleStream([
             overview + DONE,
-            rejected,
+            b"\r\n$$\r\nPYTES>" + rejected,
             b"Power 1\r\nVoltage : 53000 mV" + DONE,
         ])
         values = await self.read(stream)

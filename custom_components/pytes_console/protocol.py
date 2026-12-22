@@ -18,6 +18,9 @@ _REJECTED = re.compile(
     rb"(?im)^[ \t]*(?:Invalid command|Unknown command|Command failed).*\r?$"
 )
 _PROMPT = re.compile(rb"(?im)^\s*PYTES(?:_debug)?\s*>[ \t]*$")
+_LEADING_FRAME = re.compile(
+    rb"(?i)\A(?:[ \t\r\n]+|\$\$(?=\r|\n)|PYTES(?:_debug)?[ \t]*>)*"
+)
 _VOLT = (1 / 1000, "mV")
 _AMP = (1 / 1000, "mA")
 _TEMP = (1 / 1000, "mC")
@@ -219,16 +222,20 @@ async def _query(
             reply.extend(chunk)
             if len(reply) > MAX_REPLY:
                 raise ProtocolError("Pytes response exceeded the size limit")
-            if _REJECTED.search(reply):
+            # A previous command may have returned before its prompt arrived.
+            body = reply[_LEADING_FRAME.match(reply).end():]
+            if _REJECTED.search(body):
                 return ""
-            if _COMPLETE.search(reply):
-                return reply.decode("ascii", errors="replace")
+            if _COMPLETE.search(body):
+                return body.decode("ascii", errors="replace")
             # Some firmware ends table output at the next console prompt.
-            prompt = _PROMPT.search(reply)
-            if prompt and b"\n" in reply[:prompt.start()].strip():
-                body = reply[:prompt.start()]
-                if re.search(rb"(?im)^\s*(?:Power|Battery)\s+(?:Volt|\d)", body):
-                    return body.decode("ascii", errors="replace")
+            prompt = _PROMPT.search(body)
+            if prompt:
+                table = body[:prompt.start()]
+                if b"\n" in table.strip() and re.search(
+                    rb"(?im)^\s*(?:Power|Battery)\s+(?:Volt|\d)", table
+                ):
+                    return table.decode("ascii", errors="replace")
     raise ProtocolError("Pytes closed the connection before completing its reply")
 
 

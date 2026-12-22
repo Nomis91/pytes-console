@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect the Pytes console",
+        "description": "Enter the address of the transparent TCP server connected to the primary battery's RS232 console.",
+        "data": {"host": "IP address or hostname", "port": "TCP port"}
+      },
+      "reconfigure": {
+        "title": "Change the Pytes console address",
+        "data": {"host": "IP address or hostname", "port": "TCP port"}
+      }
+    },
+    "error": {
+      "invalid_host": "Enter an IP address or hostname.",
+      "cannot_read": "No battery data received. Check the IP address, port, RS232 wiring, and 115200 baud rate."
+    },
+    "abort": {
+      "already_configured": "This console is already configured.",
+      "reconfigure_successful": "The console address was updated."
+    }
+  }
+}

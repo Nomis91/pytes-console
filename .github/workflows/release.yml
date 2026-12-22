@@ -1,0 +1,62 @@
+name: Validate and release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.manifest.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Validate release metadata
+        id: manifest
+        run: |
+          python -m json.tool hacs.json >/dev/null
+          python - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          manifest = Path("custom_components/pytes_console/manifest.json")
+          version = json.loads(manifest.read_text())["version"]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit("Expected a stable version in MAJOR.MINOR.PATCH form")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"version={version}\n")
+          PY
+      - run: python -m unittest discover -s tests -v
+  release:
+    if: github.event_name == 'push'
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release-${{ needs.validate.outputs.version }}
+    steps:
+      - name: Publish new version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.validate.outputs.version }}
+          TARGET: ${{ github.sha }}
+        run: |
+          tag="v$VERSION"
+          if gh release view "$tag" >release.json 2>release-error; then
+            exit 0
+          fi
+          if ! grep -Fxq 'release not found' release-error; then
+            cat release-error >&2
+            exit 1
+          fi
+          gh release create "$tag" --target "$TARGET" --title "$tag" --generate-notes

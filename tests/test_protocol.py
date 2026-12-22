@@ -1,0 +1,155 @@
+"""Verify the documented Pytes console formats with an in-memory stream."""
+
+import asyncio
+import importlib.util
+from pathlib import Path
+import unittest
+from unittest.mock import AsyncMock, patch
+
+SOURCE = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location(
+    "pytes_protocol_under_test",
+    SOURCE / "custom_components" / "pytes_console" / "protocol.py",
+)
+protocol = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(protocol)
+
+DONE = b"\r\nCommand completed successfully\r\n$$\r\nPYTES>"
+SHORT = (
+    b"Power Volt Curr Tempr Tlow Thigh Vlow Vhigh Temp.St Coulomb Time\r\n"
+    b"1 52760 -1500 26000 23000 25000 3290 3310 Dischg 75% 2026-01-02 12:00:00"
+)
+
+
+class ConsoleStream:
+    """Provide one fragmented response for each expected request."""
+
+    def __init__(self, replies):
+        self.reader = asyncio.StreamReader()
+        self.replies = list(replies)
+        self.requests = []
+        self.closed = False
+
+    def write(self, request):
+        if request == b"\n":
+            self.reader.feed_data(b"PYTES>")
+            return
+        self.requests.append(request)
+        reply = self.replies.pop(0)
+        if reply is not None:
+            for start in range(0, len(reply), 13):
+                asyncio.get_running_loop().call_later(
+                    start / 100_000, self.reader.feed_data, reply[start : start + 13]
+                )
+
+    async def drain(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+    async def wait_closed(self):
+        pass
+
+
+class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
+    async def read(self, stream):
+        connect = AsyncMock(return_value=(stream.reader, stream))
+        with patch.object(protocol.asyncio, "open_connection", connect):
+            return await protocol.read_battery("gateway", 4196)
+
+    async def test_short_table_cells_and_detailed_power(self):
+        cells = (
+            b"Battery Volt Curr Tempr Base State Volt. State Temp. State Coulomb\r\n"
+            b"0 3300 -1500 24000 Dischg Normal Normal 77% 76000 mAH\r\n"
+            b"15 3301 -1500 25000 Dischg Normal Normal 79% 78000 mAH"
+        )
+        detail = (
+            b"Power 1\r\nVoltage : 52800 mV\r\nSOC Voltage : 0 mV\r\n"
+            b"Real Coulomb : 99000 mAH\r\nTotal Coulomb : 360000000 mAS\r\n"
+            b"Total Power In : 3600 AS\r\nDischarge Sec. : 3 s\r\n"
+            b"System Fault : 0x200 COMM\r\nDevType : E-BOX-48100R-C"
+        )
+        stream = ConsoleStream([SHORT + DONE, cells + DONE, detail + DONE])
+        values = (await self.read(stream))[1]
+        self.assertEqual(stream.requests, [b"pwr\n", b"bat 1\n", b"pwr 1\n"])
+        self.assertTrue(stream.closed)
+        self.assertEqual(values["status"], "Dischg")
+        self.assertEqual(values["power"], -79.2)
+        self.assertEqual(values["temperature"], 26)
+        self.assertEqual(values["capacity_nominal"], 100)
+        self.assertEqual(values["capacity_actual"], 99)
+        self.assertEqual(values["charge_total"], 1)
+        self.assertEqual(values["discharge_duration"], 3)
+        self.assertNotIn("voltage_soc", values)
+        self.assertEqual(values["system_fault"], "0x200 COMM")
+        self.assertEqual(values["cell_01_voltage"], 3.3)
+        self.assertEqual(values["cell_01_current"], -1.5)
+        self.assertEqual(values["cell_01_temperature_status"], "Normal")
+        self.assertEqual(values["cell_16_charge_remaining"], 78)
+
+    async def test_extended_table_omits_absent_and_ignores_wrong_module_details(self):
+        overview = (
+            b"Power Volt Curr Tempr Tlow Thigh Vlow Vhigh Base.St Volt.St Curr.St "
+            b"Temp.St Coulomb Time B.V.St B.T.St Barcode DevType\r\n"
+            b"1 - - - - - - - Absent - - - - - - - - -\r\n"
+            b"2 53120 1000 30000 28000 29000 3311 3320 Charge Normal Normal Normal "
+            b"61% 2026-08-01 11:52:31 Normal Normal TEST123 E-BOX-48100R-C"
+        )
+        rejected = b"Invalid command or fail to execute.\r\n$$\r\nPYTES>"
+        stream = ConsoleStream([
+            overview + DONE,
+            rejected,
+            b"Power 1\r\nVoltage : 53000 mV" + DONE,
+        ])
+        values = await self.read(stream)
+        self.assertEqual(set(values), {2})
+        self.assertEqual(values[2]["voltage"], 53.12)
+        self.assertEqual(values[2]["serial_number"], "TEST123")
+        self.assertEqual(values[2]["battery_voltage_status"], "Normal")
+        self.assertEqual(stream.requests, [b"pwr\n", b"bat 2\n", b"pwr 2\n"])
+
+    async def test_timeout_does_not_publish_truncated_overview(self):
+        stream = ConsoleStream([SHORT])
+        with patch.object(protocol, "OVERVIEW_TIMEOUT", 0.05):
+            with self.assertRaises(TimeoutError):
+                await self.read(stream)
+        self.assertTrue(stream.closed)
+
+    async def test_registered_module_without_voltage_only_reports_identity(self):
+        overview = (
+            b"Power Volt Curr Tempr Tlow Thigh Vlow Vhigh Base.St Volt.St Curr.St "
+            b"Temp.St Coulomb Time B.V.St B.T.St Barcode DevType\r\n"
+            b"1 52815 -2432 20000 17000 18000 3300 3302 Dischg Normal Normal Normal "
+            b"30% 2026-12-22 23:08:29 Normal Normal TEST1 E-BOX-48100R-C\r\n"
+            b"2 0 0 0 0 0 0 0 Unkown Unkown Unkown Unkown 0% 2000-00-00 00:00:00 "
+            b"Normal Normal TEST2 E-BOX-48100R-C"
+        )
+        stream = ConsoleStream([overview + DONE, DONE, DONE])
+        result = await self.read(stream)
+        self.assertEqual(result[1]["voltage"], 52.815)
+        self.assertEqual(result[2], {"serial_number": "TEST2", "model": "E-BOX-48100R-C"})
+        self.assertEqual(stream.requests, [b"pwr\n", b"bat 1\n", b"pwr 1\n"])
+
+    async def test_optional_timeout_keeps_current_overview_and_stops_queries(self):
+        stream = ConsoleStream([SHORT + DONE, None])
+        with patch.object(protocol, "COMMAND_TIMEOUT", 0.05):
+            values = await self.read(stream)
+        self.assertEqual(values[1]["voltage"], 52.76)
+        self.assertNotIn("cell_01_voltage", values[1])
+        self.assertEqual(stream.requests, [b"pwr\n", b"bat 1\n"])
+        self.assertTrue(stream.closed)
+
+    async def test_no_supported_module_data_is_not_a_valid_connection(self):
+        stream = ConsoleStream([b"Other device" + DONE])
+        with self.assertRaises(protocol.ProtocolError):
+            await self.read(stream)
+        self.assertTrue(stream.closed)
+
+    async def test_read_only_command_allowlist(self):
+        stream = ConsoleStream([])
+        with self.assertRaises(ValueError):
+            await protocol._query(stream.reader, stream, "shut")
+        with self.assertRaises(ValueError):
+            await protocol._query(stream.reader, stream, "pwr", 0)
+        self.assertEqual(stream.requests, [])

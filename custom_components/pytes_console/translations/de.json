@@ -1,0 +1,23 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Pytes-Konsole verbinden",
+        "description": "Adresse des transparenten TCP-Servers am RS232-Console-Port der Masterbatterie.",
+        "data": {"host": "IP-Adresse oder Hostname", "port": "TCP-Port"}
+      },
+      "reconfigure": {
+        "title": "Adresse der Pytes-Konsole ändern",
+        "data": {"host": "IP-Adresse oder Hostname", "port": "TCP-Port"}
+      }
+    },
+    "error": {
+      "invalid_host": "Gib eine IP-Adresse oder einen Hostnamen ein.",
+      "cannot_read": "Keine auswertbaren Batteriedaten. Prüfe IP-Adresse, Port, RS232-Verdrahtung und 115200 Baud."
+    },
+    "abort": {
+      "already_configured": "Dieser Anschluss ist bereits eingebunden.",
+      "reconfigure_successful": "Die Adresse wurde aktualisiert."
+    }
+  }
+}

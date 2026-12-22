@@ -1,0 +1,279 @@
+"""Read battery telemetry over a transparent Pytes RS232 console connection."""
+
+import asyncio
+from contextlib import suppress
+import re
+from typing import Literal
+
+Reading = int | float | str
+Snapshot = dict[int, dict[str, Reading]]
+MAX_MODULES = 16
+MAX_REPLY = 32_768
+COMMAND_TIMEOUT = 3
+OVERVIEW_TIMEOUT = 7
+POLL_TIMEOUT = 30
+
+_COMPLETE = re.compile(rb"(?im)^[ \t]*Command completed successfully[ \t]*\r?$")
+_REJECTED = re.compile(
+    rb"(?im)^[ \t]*(?:Invalid command|Unknown command|Command failed).*\r?$"
+)
+_PROMPT = re.compile(rb"(?im)^\s*PYTES(?:_debug)?\s*>[ \t]*$")
+_VOLT = (1 / 1000, "mV")
+_AMP = (1 / 1000, "mA")
+_TEMP = (1 / 1000, "mC")
+_PERCENT = (1, "%")
+_SECONDS = (1, "s")
+_COUNT = (1, "")
+_STATUS = {"charge", "dischg", "discharge", "idle", "syserror", "sleep", "standby"}
+_MISSING = {"-", "--", "n/a", "na", "null", "unknown", "absent"}
+
+_TABLE_FIELDS = {
+    "volt": ("voltage", _VOLT),
+    "curr": ("current", _AMP),
+    "tempr": ("temperature", _TEMP),
+    "tlow": ("temperature_min", _TEMP),
+    "thigh": ("temperature_max", _TEMP),
+    "vlow": ("cell_voltage_min", _VOLT),
+    "vhigh": ("cell_voltage_max", _VOLT),
+    "base.st": ("status", None),
+    "volt.st": ("voltage_status", None),
+    "curr.st": ("current_status", None),
+    "temp.st": ("temperature_status", None),
+    "b.v.st": ("battery_voltage_status", None),
+    "b.t.st": ("battery_temperature_status", None),
+    "barcode": ("serial_number", None),
+    "devtype": ("model", None),
+}
+
+_DETAIL_FIELDS = {
+    "voltage": ("voltage", _VOLT),
+    "soc voltage": ("voltage_soc", _VOLT),
+    "current": ("current", _AMP),
+    "temperature": ("temperature", _TEMP),
+    "coulomb": ("soc", _PERCENT),
+    "total coulomb": ("capacity_nominal", None),
+    "real coulomb": ("capacity_actual", None),
+    "total power in": ("charge_total", (1 / 3600, "AS")),
+    "total power out": ("discharge_total", (1 / 3600, "AS")),
+    "max voltage": ("voltage_limit", _VOLT),
+    "charge times": ("charge_count", _COUNT),
+    "discharge sec.": ("discharge_duration", _SECONDS),
+    "basic status": ("status", None),
+    "volt status": ("voltage_status", None),
+    "current status": ("current_status", None),
+    "tmpr. status": ("temperature_status", None),
+    "coul. status": ("charge_status", None),
+    "bat status": ("battery_status", None),
+    "cmos status": ("charge_mos_status", None),
+    "dmos status": ("discharge_mos_status", None),
+    "heater status": ("heater_status", None),
+    "bat events": ("battery_events", None),
+    "power events": ("power_events", None),
+    "system fault": ("system_fault", None),
+    "ex status": ("extended_status", None),
+    "work status": ("work_status_code", _COUNT),
+    "firm version": ("firmware_version", None),
+    "barcode": ("serial_number", None),
+    "devtype": ("model", None),
+}
+
+
+class ProtocolError(ValueError):
+    """A console reply was missing, incomplete, or not recognized."""
+
+
+def _number(raw: str, scale: float, unit: str) -> float | int | None:
+    # Table rows imply the units for millivolt, milliamp and millicelsius columns.
+    match = re.fullmatch(r"([+-]?\d{1,16})\s*([a-zA-Z%]*)", raw)
+    if not match or (match[2] and match[2].casefold() != unit.casefold()):
+        return None
+    value = int(match[1])
+    if unit == "%" and not 0 <= value <= 100:
+        return None
+    if unit == "mV" and value <= 0:
+        return None
+    if unit == "mC" and not -100_000 <= value <= 200_000:
+        return None
+    return value if scale == 1 else round(value * scale, 6)
+
+
+def _capacity(raw: str) -> float | int | None:
+    """Pytes reports capacity as either mAh or milliampere-seconds."""
+    for scale, unit in ((0.001, "mAH"), (1 / 3_600_000, "mAS")):
+        if raw.lower().endswith(unit.lower()):
+            return _number(raw, scale, unit)
+    return None
+
+
+def _store(
+    fields: dict[str, Reading],
+    key: str,
+    raw: str,
+    numeric: tuple[float, str] | None,
+) -> None:
+    if raw.lower() in _MISSING:
+        return
+    value = _number(raw, *numeric) if numeric else raw
+    if value is not None and (
+        not isinstance(value, str) or (len(value) <= 255 and value.isprintable())
+    ):
+        fields[key] = value
+
+
+def _read_row(columns: list[str], raw: list[str]) -> dict[str, Reading]:
+    fields: dict[str, Reading] = {}
+    tokens = iter(raw)
+    for column in columns:
+        value = next(tokens, "")
+        if not value:
+            break
+        if column == "time":
+            # Timestamp spans two values on active rows, and one dash on absent rows.
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                next(tokens, None)
+            continue
+        if column == "coulomb":
+            _store(fields, "soc", value, _PERCENT)
+            if re.fullmatch(r"\d+", raw[-2]) and raw[-1].lower() == "mah":
+                _store(fields, "charge_remaining", raw[-2], (0.001, "mAH"))
+            continue
+        if column in _TABLE_FIELDS:
+            key, numeric = _TABLE_FIELDS[column]
+            if column == "temp.st" and "base.st" not in columns:
+                # The short pwr header labels the basic operating-state column Temp.St.
+                if value.lower() in _STATUS:
+                    key = "status"
+            _store(fields, key, value, numeric)
+    return fields
+
+
+def _parse_table(reply: str, heading: str) -> Snapshot:
+    columns: list[str] = []
+    result: Snapshot = {}
+    for line in reply.splitlines():
+        line = line.strip()
+        if re.match(rf"^{heading}\s+Volt\s", line, re.I):
+            line = re.sub(r"\b(Base|Volt\.|Curr\.|Temp\.)\s+State\b",
+                          lambda part: part[1].rstrip(".") + ".St", line, flags=re.I)
+            columns = line.lower().split()[1:]
+            continue
+        if not columns:
+            continue
+        match = re.match(r"^(\d{1,2})\s+(.+)$", line)
+        if not match:
+            continue
+        index = int(match[1])
+        first = 1 if heading == "Power" else 0
+        if not first <= index < first + MAX_MODULES:
+            continue
+        fields = _read_row(columns, match[2].split())
+        if "voltage" in fields:
+            result[index] = fields
+        elif heading == "Power" and "serial_number" in fields:
+            # The master can list a registered module before it has any live data.
+            result[index] = {
+                key: fields[key] for key in ("serial_number", "model") if key in fields
+            }
+    return result
+
+
+def _parse_detail(reply: str, module: int) -> dict[str, Reading]:
+    if not re.search(rf"(?im)^\s*Power\s+{module}\s*$", reply):
+        return {}
+    fields: dict[str, Reading] = {}
+    for line in reply.splitlines():
+        label, separator, raw = line.strip().partition(":")
+        entry = _DETAIL_FIELDS.get(label.strip().lower())
+        raw = raw.strip()
+        if not separator or entry is None or not raw:
+            continue
+        key, numeric = entry
+        if key in {"capacity_nominal", "capacity_actual"}:
+            capacity = _capacity(raw)
+            if capacity is not None:
+                fields[key] = capacity
+            continue
+        _store(fields, key, raw, numeric)
+    return fields
+
+
+async def _query(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    operation: Literal["pwr", "bat"],
+    module: int | None = None,
+    *,
+    timeout: float | None = None,
+) -> str:
+    """Send only documented, read-only commands prepared by this client."""
+    if operation not in {"pwr", "bat"} or (
+        module is None and operation != "pwr"
+    ) or (module is not None and not 1 <= module <= MAX_MODULES):
+        raise ValueError("Invalid Pytes read operation")
+    command = operation if module is None else f"{operation} {module}"
+    reply = bytearray()
+    async with asyncio.timeout(COMMAND_TIMEOUT if timeout is None else timeout):
+        writer.write(command.encode("ascii") + b"\n")
+        await writer.drain()
+        while chunk := await reader.read(4096):
+            reply.extend(chunk)
+            if len(reply) > MAX_REPLY:
+                raise ProtocolError("Pytes response exceeded the size limit")
+            if _REJECTED.search(reply):
+                return ""
+            if _COMPLETE.search(reply):
+                return reply.decode("ascii", errors="replace")
+            # Some firmware ends table output at the next console prompt.
+            prompt = _PROMPT.search(reply)
+            if prompt and b"\n" in reply[:prompt.start()].strip():
+                body = reply[:prompt.start()]
+                if re.search(rb"(?im)^\s*(?:Power|Battery)\s+(?:Volt|\d)", body):
+                    return body.decode("ascii", errors="replace")
+    raise ProtocolError("Pytes closed the connection before completing its reply")
+
+
+async def read_battery(host: str, port: int) -> Snapshot:
+    """Poll one battery stack, retaining only readings from completed replies."""
+    async with asyncio.timeout(COMMAND_TIMEOUT):
+        reader, writer = await asyncio.open_connection(host, port)
+    try:
+        # A TCP reconnect leaves the physical console's input buffer intact.
+        # Flush its line and discard the resulting prompt before starting a poll.
+        writer.write(b"\n")
+        await writer.drain()
+        with suppress(TimeoutError):
+            async with asyncio.timeout(0.5):
+                while await reader.read(4096):
+                    pass
+        overview = await _query(reader, writer, "pwr", timeout=OVERVIEW_TIMEOUT)
+        modules = _parse_table(overview, "Power")
+        if not any("voltage" in fields for fields in modules.values()):
+            raise ProtocolError("The Pytes console returned no valid module readings")
+        # A timed-out detail response can still arrive later on the serial stream.
+        # End this TCP session on a timeout instead of assigning that data to another module.
+        try:
+            async with asyncio.timeout(POLL_TIMEOUT):
+                for module, fields in modules.items():
+                    if "voltage" not in fields:
+                        continue
+                    await asyncio.sleep(0.1)
+                    reply = await _query(reader, writer, "bat", module)
+                    for cell, values in _parse_table(reply, "Battery").items():
+                        fields.update({
+                            f"cell_{cell + 1:02}_{key}": value
+                            for key, value in values.items()
+                        })
+                    await asyncio.sleep(0.1)
+                    reply = await _query(reader, writer, "pwr", module)
+                    fields.update(_parse_detail(reply, module))
+        except (OSError, ProtocolError):
+            pass
+        for fields in modules.values():
+            if "voltage" in fields and "current" in fields:
+                fields["power"] = round(fields["voltage"] * fields["current"], 3)
+        return modules
+    finally:
+        writer.close()
+        with suppress(OSError):
+            async with asyncio.timeout(COMMAND_TIMEOUT):
+                await writer.wait_closed()

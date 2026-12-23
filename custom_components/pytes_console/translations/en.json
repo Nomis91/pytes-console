@@ -19,5 +19,15 @@
       "already_configured": "This console is already configured.",
       "reconfigure_successful": "The console address was updated."
     }
+  },
+  "entity": {
+    "button": {
+      "scan_modules": {"name": "Search for new modules"}
+    }
+  },
+  "exceptions": {
+    "module_scan_failed": {
+      "message": "Could not read the module list. Check the connection to the Pytes console."
+    }
   }
 }

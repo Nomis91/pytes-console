@@ -20,6 +20,12 @@ Die Pinzuordnung folgt der für die E-BOX-48100R-C getesteten [Pytes-Konsolenanb
 
 Zu den möglichen Entitäten gehören Messwerte für Module und Einzelzellen sowie vom BMS gemeldete Zustände, Kapazitätswerte und Identifikationsdaten. Firmwareabhängige Felder erscheinen erst, wenn die Konsole sie tatsächlich liefert. Bei einer Verbindungsstörung oder einem fehlenden Wert zeigt Home Assistant die betroffenen Entitäten als unverfügbar.
 
+## Neue Module finden
+
+Beim Start und alle 30 Sekunden liest die Integration die vollständige Modulliste der Master-Konsole. Sobald der Master ein neues Modul meldet, erscheinen dessen Gerät und die verfügbaren Sensoren automatisch in Home Assistant, auch bei einer bereits eingerichteten Integration.
+
+Für eine sofortige Suche unter **Einstellungen → Geräte & Dienste → Pytes E-BOX Monitor** das Konsolengerät **Pytes (Adresse:Port)** öffnen und unter **Konfiguration** auf **Nach neuen Modulen suchen** drücken. Der Knopf startet dieselbe lesende Abfrage und meldet, wenn die Modulliste nicht gelesen werden kann. Die Master-Konsole muss das neue Modul in ihrer Modulliste melden, damit Home Assistant es anzeigen kann.
+
 ## Updates
 
 Der Marketplace meldet neue GitHub-Releases als verfügbare Updates. Bei einer manuellen Vorinstallation derselben Integration bleibt der vorhandene Eintrag nach dem Marketplace-Download bestehen. Updates können im Marketplace installiert werden. Wenn Home Assistant anschließend einen Neustart anzeigt, wird die neue Version beim Neustart geladen.

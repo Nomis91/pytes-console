@@ -19,5 +19,15 @@
       "already_configured": "Dieser Anschluss ist bereits eingebunden.",
       "reconfigure_successful": "Die Adresse wurde aktualisiert."
     }
+  },
+  "entity": {
+    "button": {
+      "scan_modules": {"name": "Nach neuen Modulen suchen"}
+    }
+  },
+  "exceptions": {
+    "module_scan_failed": {
+      "message": "Die Modulliste konnte nicht gelesen werden. Prüfe die Verbindung zur Pytes-Konsole."
+    }
   }
 }

@@ -11,7 +11,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .protocol import read_battery
 
 DOMAIN = "pytes_console"
-PLATFORMS = [Platform.SENSOR]
+PLATFORMS = [Platform.SENSOR, Platform.BUTTON]
 LOGGER = logging.getLogger(__name__)
 
 type BatteryData = dict[int, dict[str, int | float | str]]
@@ -24,7 +24,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: PytesConfigEntry) -> boo
     port = entry.data[CONF_PORT]
 
     async def async_read() -> BatteryData:
-        """Read a fresh snapshot from the console."""
+        """Read the full module list and telemetry, including new arrivals."""
         try:
             return await read_battery(host, port)
         except (OSError, ValueError) as err:
@@ -47,5 +47,5 @@ async def async_setup_entry(hass: HomeAssistant, entry: PytesConfigEntry) -> boo
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: PytesConfigEntry) -> bool:
-    """Unload the sensors and their polling listeners."""
+    """Unload the entities and their polling listeners."""
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)

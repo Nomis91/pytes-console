@@ -188,6 +188,10 @@ class PytesSensor(CoordinatorEntity, SensorEntity):
         self._attr_native_unit_of_measurement = reading.unit
         self._attr_device_class = reading.device_class
         self._attr_state_class = reading.state_class
+        if key in {"cell_voltage_min", "cell_voltage_max"} or re.fullmatch(
+            r"cell_\d{2}_voltage", key
+        ):
+            self._attr_suggested_display_precision = 3
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"{entry.entry_id}_{module}")},
             manufacturer="Pytes",

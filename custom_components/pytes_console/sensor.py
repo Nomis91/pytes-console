@@ -11,6 +11,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.const import (
     PERCENTAGE,
+    EntityCategory,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfPower,
@@ -22,7 +23,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from . import DOMAIN, PytesConfigEntry
+from . import DOMAIN, PytesConfigEntry, console_device_info
 
 
 @dataclass(frozen=True)
@@ -103,6 +104,7 @@ async def async_setup_entry(
     """Add entities for available fields and discover later arrivals."""
     coordinator = entry.runtime_data
     known: set[tuple[int, str]] = set()
+    async_add_entities([PytesCommunicationStatus(entry), PytesModuleCount(entry)])
 
     @callback
     def async_discover() -> None:
@@ -110,7 +112,7 @@ async def async_setup_entry(
             return
         fresh = [
             (module, key)
-            for module, values in coordinator.data.items()
+            for module, values in coordinator.data.modules.items()
             for key in values
             if (module, key) not in known
         ]
@@ -120,6 +122,55 @@ async def async_setup_entry(
 
     async_discover()
     entry.async_on_unload(coordinator.async_add_listener(async_discover))
+
+
+class PytesConsoleSensor(CoordinatorEntity, SensorEntity):
+    """A diagnostic sensor shared by the modules of a console."""
+
+    _attr_has_entity_name = True
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry: PytesConfigEntry) -> None:
+        super().__init__(entry.runtime_data)
+        self._attr_unique_id = f"{entry.entry_id}_{self._attr_translation_key}"
+        self._attr_device_info = console_device_info(entry)
+
+
+class PytesCommunicationStatus(PytesConsoleSensor):
+    """Distinguish a failed poll from incomplete module readings."""
+
+    _attr_translation_key = "communication_status"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["connected", "degraded", "disconnected"]
+
+    @property
+    def available(self) -> bool:
+        """Keep the explicit disconnection state visible while polling fails."""
+        return True
+
+    @property
+    def native_value(self) -> str:
+        """Report the state of the most recent poll."""
+        snapshot = self.coordinator.data
+        if not self.coordinator.last_update_success or snapshot is None:
+            return "disconnected"
+        if snapshot.details_incomplete or any(
+            "voltage" not in values for values in snapshot.modules.values()
+        ):
+            return "degraded"
+        return "connected"
+
+
+class PytesModuleCount(PytesConsoleSensor):
+    """Count the modules that the master reports in its latest list."""
+
+    _attr_translation_key = "module_count"
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the number of known modules once the first list has arrived."""
+        snapshot = self.coordinator.data
+        return None if snapshot is None else len(snapshot.modules)
 
 
 class PytesSensor(CoordinatorEntity, SensorEntity):
@@ -151,4 +202,4 @@ class PytesSensor(CoordinatorEntity, SensorEntity):
     @property
     def native_value(self) -> int | float | str | None:
         """Return the most recent value for the field."""
-        return self.coordinator.data.get(self.module, {}).get(self.key)
+        return self.coordinator.data.modules.get(self.module, {}).get(self.key)

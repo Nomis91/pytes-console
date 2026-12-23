@@ -20,9 +20,39 @@
       "reconfigure_successful": "The console address was updated."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Pytes communication",
+        "description": "Choose how often and in how much detail Home Assistant polls the primary battery console.",
+        "data": {
+          "scan_interval": "Polling interval (seconds)",
+          "connect_timeout": "TCP connection timeout (seconds)",
+          "overview_timeout": "Module list timeout (seconds)",
+          "command_timeout": "Timeout per detail command (seconds)",
+          "detail_timeout": "Time limit for all detail queries in one poll (seconds)",
+          "read_details": "Read module details and cell values"
+        },
+        "data_description": {
+          "read_details": "Turning this off keeps the module list and its basic readings available. Detail and cell sensors become unavailable."
+        }
+      }
+    }
+  },
   "entity": {
     "button": {
       "scan_modules": {"name": "Search for new modules"}
+    },
+    "sensor": {
+      "communication_status": {
+        "name": "Communication status",
+        "state": {
+          "connected": "Connected",
+          "degraded": "Degraded",
+          "disconnected": "Disconnected"
+        }
+      },
+      "module_count": {"name": "Reported modules"}
     }
   },
   "exceptions": {

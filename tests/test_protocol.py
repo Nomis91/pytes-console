@@ -3,6 +3,7 @@
 import asyncio
 import importlib.util
 from pathlib import Path
+import sys
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -12,6 +13,7 @@ SPEC = importlib.util.spec_from_file_location(
     SOURCE / "custom_components" / "pytes_console" / "protocol.py",
 )
 protocol = importlib.util.module_from_spec(SPEC)
+sys.modules[SPEC.name] = protocol
 SPEC.loader.exec_module(protocol)
 
 DONE = b"\r\nCommand completed successfully\r\n$$\r\nPYTES>"
@@ -53,10 +55,12 @@ class ConsoleStream:
 
 
 class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
-    async def read(self, stream):
+    async def read(self, stream, **options):
         connect = AsyncMock(return_value=(stream.reader, stream))
         with patch.object(protocol.asyncio, "open_connection", connect):
-            return await protocol.read_battery("gateway", 4196)
+            return await protocol.read_battery(
+                "gateway", 4196, options=protocol.ReadOptions(**options)
+            )
 
     async def test_short_table_cells_and_detailed_power(self):
         cells = (
@@ -71,7 +75,9 @@ class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
             b"System Fault : 0x200 COMM\r\nDevType : E-BOX-48100R-C"
         )
         stream = ConsoleStream([SHORT + DONE, cells + DONE, detail + DONE])
-        values = (await self.read(stream))[1]
+        snapshot = await self.read(stream)
+        values = snapshot.modules[1]
+        self.assertFalse(snapshot.details_incomplete)
         self.assertEqual(stream.requests, [b"pwr\n", b"bat 1\n", b"pwr 1\n"])
         self.assertTrue(stream.closed)
         self.assertEqual(values["status"], "Dischg")
@@ -102,7 +108,9 @@ class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
             b"\r\n$$\r\nPYTES>" + rejected,
             b"Power 1\r\nVoltage : 53000 mV" + DONE,
         ])
-        values = await self.read(stream)
+        snapshot = await self.read(stream)
+        values = snapshot.modules
+        self.assertTrue(snapshot.details_incomplete)
         self.assertEqual(set(values), {2})
         self.assertEqual(values[2]["voltage"], 53.12)
         self.assertEqual(values[2]["serial_number"], "TEST123")
@@ -111,9 +119,8 @@ class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_timeout_does_not_publish_truncated_overview(self):
         stream = ConsoleStream([SHORT])
-        with patch.object(protocol, "OVERVIEW_TIMEOUT", 0.05):
-            with self.assertRaises(TimeoutError):
-                await self.read(stream)
+        with self.assertRaises(TimeoutError):
+            await self.read(stream, overview_timeout=0.05)
         self.assertTrue(stream.closed)
 
     async def test_registered_module_without_voltage_only_reports_identity(self):
@@ -126,18 +133,35 @@ class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
             b"Normal Normal TEST2 E-BOX-48100R-C"
         )
         stream = ConsoleStream([overview + DONE, DONE, DONE])
-        result = await self.read(stream)
+        result = (await self.read(stream)).modules
         self.assertEqual(result[1]["voltage"], 52.815)
         self.assertEqual(result[2], {"serial_number": "TEST2", "model": "E-BOX-48100R-C"})
         self.assertEqual(stream.requests, [b"pwr\n", b"bat 1\n", b"pwr 1\n"])
 
     async def test_optional_timeout_keeps_current_overview_and_stops_queries(self):
         stream = ConsoleStream([SHORT + DONE, None])
-        with patch.object(protocol, "COMMAND_TIMEOUT", 0.05):
-            values = await self.read(stream)
+        snapshot = await self.read(stream, command_timeout=0.05)
+        values = snapshot.modules
+        self.assertTrue(snapshot.details_incomplete)
         self.assertEqual(values[1]["voltage"], 52.76)
         self.assertNotIn("cell_01_voltage", values[1])
         self.assertEqual(stream.requests, [b"pwr\n", b"bat 1\n"])
+        self.assertTrue(stream.closed)
+
+    async def test_disabled_details_keep_the_overview_and_skip_detail_queries(self):
+        stream = ConsoleStream([SHORT + DONE])
+        snapshot = await self.read(stream, read_details=False)
+        self.assertFalse(snapshot.details_incomplete)
+        self.assertEqual(snapshot.modules[1]["voltage"], 52.76)
+        self.assertEqual(snapshot.modules[1]["power"], -79.14)
+        self.assertEqual(stream.requests, [b"pwr\n"])
+
+    async def test_total_detail_budget_keeps_the_overview(self):
+        stream = ConsoleStream([SHORT + DONE])
+        snapshot = await self.read(stream, detail_timeout=0.05)
+        self.assertTrue(snapshot.details_incomplete)
+        self.assertEqual(snapshot.modules[1]["voltage"], 52.76)
+        self.assertEqual(stream.requests, [b"pwr\n"])
         self.assertTrue(stream.closed)
 
     async def test_no_supported_module_data_is_not_a_valid_connection(self):

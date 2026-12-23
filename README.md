@@ -1,6 +1,6 @@
 # Pytes E-BOX Monitor
 
-Die lokale Home-Assistant-Integration liest den Speicher Pytes E-BOX-48100R-C über dessen RS232-Konsole und einen Waveshare **RS232/485/422 TO POE ETH (B)** aus. Sie benötigt lediglich die TCP-Adresse und den Port des Gateways. Sie fragt die Module alle 30 Sekunden ab und legt für jedes antwortende Modul ein Home-Assistant-Gerät an. Der Treiber verwendet einen direkten TCP-Datenstrom und sendet ausschließlich lesende Pytes-Konsolenbefehle.
+Die lokale Home-Assistant-Integration liest den Speicher Pytes E-BOX-48100R-C über dessen RS232-Konsole und einen Waveshare **RS232/485/422 TO POE ETH (B)** aus. Für die Einrichtung genügen die TCP-Adresse und der Port des Gateways. Die Integration fragt die Module standardmäßig alle 30 Sekunden ab und legt für jedes gemeldete Modul ein Home-Assistant-Gerät an. Der Treiber verwendet einen direkten TCP-Datenstrom und sendet ausschließlich lesende Pytes-Konsolenbefehle.
 
 ## Anschluss
 
@@ -22,9 +22,30 @@ Zu den möglichen Entitäten gehören Messwerte für Module und Einzelzellen sow
 
 ## Neue Module finden
 
-Beim Start und alle 30 Sekunden liest die Integration die vollständige Modulliste der Master-Konsole. Sobald der Master ein neues Modul meldet, erscheinen dessen Gerät und die verfügbaren Sensoren automatisch in Home Assistant, auch bei einer bereits eingerichteten Integration.
+Beim Start und bei jeder regulären Abfrage liest die Integration die vollständige Modulliste der Master-Konsole. Sobald der Master ein neues Modul meldet, erscheinen dessen Gerät und die verfügbaren Sensoren automatisch in Home Assistant, auch bei einer bereits eingerichteten Integration.
 
 Für eine sofortige Suche unter **Einstellungen → Geräte & Dienste → Pytes E-BOX Monitor** das Konsolengerät **Pytes (Adresse:Port)** öffnen und unter **Konfiguration** auf **Nach neuen Modulen suchen** drücken. Der Knopf startet dieselbe lesende Abfrage und meldet, wenn die Modulliste nicht gelesen werden kann. Die Master-Konsole muss das neue Modul in ihrer Modulliste melden, damit Home Assistant es anzeigen kann.
+
+## Kommunikation einstellen
+
+Unter **Einstellungen → Geräte & Dienste → Pytes E-BOX Monitor** öffnet das Zahnrad am Integrationseintrag die Abfrageoptionen. Beim Speichern lädt Home Assistant den Integrationseintrag mit den neuen Werten. Bereits eingerichtete Einträge beginnen mit diesen Standardwerten.
+
+| Einstellung | Standard | Einstellbereich |
+| --- | --- | --- |
+| Abfrageintervall | 30 s | 10–300 s |
+| Wartezeit für den TCP-Verbindungsaufbau | 3 s | 1–15 s |
+| Wartezeit für die Modulliste | 7 s | 1–30 s |
+| Wartezeit pro Detailbefehl | 3 s | 1–15 s |
+| Zeitlimit für alle Detailabfragen pro Durchlauf | 30 s | 5–120 s |
+| Moduldetails und Zellwerte auslesen | Ein | Ein / Aus |
+
+Auch bei ausgeschalteten Details liest jede Abfrage die Modulliste samt den darin enthaltenen Messwerten wie Spannung, Strom und Ladezustand. Bereits angelegte Detail- und Zellsensoren werden als unverfügbar angezeigt. IP-Adresse und TCP-Port lassen sich über **Neu konfigurieren** ändern. Baudrate und die übrigen RS232-Parameter werden am Gateway eingestellt.
+
+Am Konsolengerät unter **Diagnose** zeigt **Gemeldete Module** die Anzahl der vom Master in der jüngsten Modulliste gemeldeten Module. **Kommunikationsstatus** unterscheidet drei Zustände.
+
+- **Verbunden** – die Modulliste und alle angeforderten Detailabfragen liefern auswertbare Daten.
+- **Eingeschränkt** – die Modulliste ist lesbar, aber mindestens ein gemeldetes Modul liefert keine Livewerte oder mindestens eine Detailabfrage blieb unvollständig. Bereits gelesene Messwerte bleiben verfügbar.
+- **Unterbrochen** – die letzte Abfrage lieferte keine auswertbare Modulliste. Die Integration versucht es beim nächsten Abfrageintervall erneut.
 
 ## Updates
 

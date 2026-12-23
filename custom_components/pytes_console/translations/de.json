@@ -20,9 +20,39 @@
       "reconfigure_successful": "Die Adresse wurde aktualisiert."
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Pytes-Kommunikation",
+        "description": "Lege fest, wie oft und wie ausführlich Home Assistant die Master-Konsole abfragt.",
+        "data": {
+          "scan_interval": "Abfrageintervall (Sekunden)",
+          "connect_timeout": "Wartezeit für den TCP-Verbindungsaufbau (Sekunden)",
+          "overview_timeout": "Wartezeit für die Modulliste (Sekunden)",
+          "command_timeout": "Wartezeit pro Detailbefehl (Sekunden)",
+          "detail_timeout": "Zeitlimit für alle Detailabfragen pro Durchlauf (Sekunden)",
+          "read_details": "Moduldetails und Zellwerte auslesen"
+        },
+        "data_description": {
+          "read_details": "Bei ausgeschalteter Option bleiben die Modulliste und ihre grundlegenden Messwerte verfügbar. Detail- und Zellsensoren werden unverfügbar."
+        }
+      }
+    }
+  },
   "entity": {
     "button": {
       "scan_modules": {"name": "Nach neuen Modulen suchen"}
+    },
+    "sensor": {
+      "communication_status": {
+        "name": "Kommunikationsstatus",
+        "state": {
+          "connected": "Verbunden",
+          "degraded": "Eingeschränkt",
+          "disconnected": "Unterbrochen"
+        }
+      },
+      "module_count": {"name": "Gemeldete Module"}
     }
   },
   "exceptions": {

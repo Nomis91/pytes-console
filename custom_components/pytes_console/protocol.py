@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import suppress
+from dataclasses import dataclass
 import re
 from typing import Literal
 
@@ -9,9 +10,28 @@ Reading = int | float | str
 Snapshot = dict[int, dict[str, Reading]]
 MAX_MODULES = 16
 MAX_REPLY = 32_768
-COMMAND_TIMEOUT = 3
-OVERVIEW_TIMEOUT = 7
-POLL_TIMEOUT = 30
+
+
+@dataclass(frozen=True)
+class ReadOptions:
+    """Timing and detail settings for one console poll, in seconds."""
+
+    connect_timeout: float = 3
+    overview_timeout: float = 7
+    command_timeout: float = 3
+    detail_timeout: float = 30
+    read_details: bool = True
+
+
+@dataclass(frozen=True)
+class BatterySnapshot:
+    """Current module readings and whether any detail queries failed."""
+
+    modules: Snapshot
+    details_incomplete: bool
+
+
+DEFAULT_READ_OPTIONS = ReadOptions()
 
 _COMPLETE = re.compile(rb"(?im)^[ \t]*Command completed successfully[ \t]*\r?$")
 _REJECTED = re.compile(
@@ -206,7 +226,7 @@ async def _query(
     operation: Literal["pwr", "bat"],
     module: int | None = None,
     *,
-    timeout: float | None = None,
+    timeout: float = DEFAULT_READ_OPTIONS.command_timeout,
 ) -> str:
     """Send only documented, read-only commands prepared by this client."""
     if operation not in {"pwr", "bat"} or (
@@ -215,7 +235,7 @@ async def _query(
         raise ValueError("Invalid Pytes read operation")
     command = operation if module is None else f"{operation} {module}"
     reply = bytearray()
-    async with asyncio.timeout(COMMAND_TIMEOUT if timeout is None else timeout):
+    async with asyncio.timeout(timeout):
         writer.write(command.encode("ascii") + b"\n")
         await writer.drain()
         while chunk := await reader.read(4096):
@@ -239,48 +259,73 @@ async def _query(
     raise ProtocolError("Pytes closed the connection before completing its reply")
 
 
-async def read_battery(host: str, port: int) -> Snapshot:
+async def read_battery(
+    host: str, port: int, *, options: ReadOptions = DEFAULT_READ_OPTIONS
+) -> BatterySnapshot:
     """Poll one battery stack, retaining only readings from completed replies."""
-    async with asyncio.timeout(COMMAND_TIMEOUT):
+    async with asyncio.timeout(options.connect_timeout):
         reader, writer = await asyncio.open_connection(host, port)
     try:
         # A TCP reconnect leaves the physical console's input buffer intact.
         # Flush its line and discard the resulting prompt before starting a poll.
-        writer.write(b"\n")
-        await writer.drain()
+        async with asyncio.timeout(options.command_timeout):
+            writer.write(b"\n")
+            await writer.drain()
         with suppress(TimeoutError):
             async with asyncio.timeout(0.5):
                 while await reader.read(4096):
                     pass
-        overview = await _query(reader, writer, "pwr", timeout=OVERVIEW_TIMEOUT)
+        overview = await _query(reader, writer, "pwr", timeout=options.overview_timeout)
         modules = _parse_table(overview, "Power")
         if not any("voltage" in fields for fields in modules.values()):
             raise ProtocolError("The Pytes console returned no valid module readings")
-        # A timed-out detail response can still arrive later on the serial stream.
-        # End this TCP session on a timeout instead of assigning that data to another module.
-        try:
-            async with asyncio.timeout(POLL_TIMEOUT):
-                for module, fields in modules.items():
-                    if "voltage" not in fields:
-                        continue
-                    await asyncio.sleep(0.1)
-                    reply = await _query(reader, writer, "bat", module)
-                    for cell, values in _parse_table(reply, "Battery").items():
-                        fields.update({
-                            f"cell_{cell + 1:02}_{key}": value
-                            for key, value in values.items()
-                        })
-                    await asyncio.sleep(0.1)
-                    reply = await _query(reader, writer, "pwr", module)
-                    fields.update(_parse_detail(reply, module))
-        except (OSError, ProtocolError):
-            pass
+        details_incomplete = False
+        if options.read_details:
+            details_incomplete = await _read_details(reader, writer, modules, options)
         for fields in modules.values():
             if "voltage" in fields and "current" in fields:
                 fields["power"] = round(fields["voltage"] * fields["current"], 3)
-        return modules
+        return BatterySnapshot(modules, details_incomplete)
     finally:
         writer.close()
         with suppress(OSError):
-            async with asyncio.timeout(COMMAND_TIMEOUT):
+            async with asyncio.timeout(DEFAULT_READ_OPTIONS.connect_timeout):
                 await writer.wait_closed()
+
+
+async def _read_details(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    modules: Snapshot,
+    options: ReadOptions,
+) -> bool:
+    """Add detail readings and report whether any detail queries failed."""
+    incomplete = False
+    try:
+        async with asyncio.timeout(options.detail_timeout):
+            for module, fields in modules.items():
+                if "voltage" not in fields:
+                    continue
+                await asyncio.sleep(0.1)
+                reply = await _query(
+                    reader, writer, "bat", module, timeout=options.command_timeout
+                )
+                cells = _parse_table(reply, "Battery")
+                for cell, values in cells.items():
+                    fields.update({
+                        f"cell_{cell + 1:02}_{key}": value
+                        for key, value in values.items()
+                    })
+                await asyncio.sleep(0.1)
+                reply = await _query(
+                    reader, writer, "pwr", module, timeout=options.command_timeout
+                )
+                detail = _parse_detail(reply, module)
+                fields.update(detail)
+                if not cells or not detail:
+                    incomplete = True
+    except (OSError, ProtocolError):
+        # A timed-out response may still arrive on the serial stream. Close this
+        # session so it cannot be mistaken for the reply to a later command.
+        return True
+    return incomplete

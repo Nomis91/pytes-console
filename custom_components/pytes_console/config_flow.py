@@ -20,14 +20,14 @@ from . import (
     READ_DEFAULTS,
     get_read_options,
 )
-from .protocol import read_battery
+from .protocol import TIMEOUT_LIMITS, read_battery
 
 TIME_OPTIONS = {
     CONF_SCAN_INTERVAL: (DEFAULT_SCAN_INTERVAL, 10, 300),
-    "connect_timeout": (READ_DEFAULTS["connect_timeout"], 1, 15),
-    "overview_timeout": (READ_DEFAULTS["overview_timeout"], 1, 30),
-    "command_timeout": (READ_DEFAULTS["command_timeout"], 1, 15),
-    "detail_timeout": (READ_DEFAULTS["detail_timeout"], 5, 120),
+    **{
+        key: (READ_DEFAULTS[key], 5 if key == "detail_timeout" else 1, limit)
+        for key, limit in TIMEOUT_LIMITS.items()
+    },
 }
 
 
@@ -115,4 +115,12 @@ class PytesOptionsFlow(OptionsFlowWithReload):
         }
         read_details = options.get("read_details", READ_DEFAULTS["read_details"])
         schema[vol.Required("read_details", default=read_details)] = bool
-        return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))
+        coordinator = getattr(self.config_entry, "runtime_data", None)
+        effective = coordinator.reader.options if coordinator else get_read_options(options)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=vol.Schema(schema),
+            description_placeholders={
+                key: f"{getattr(effective, key):.2f}" for key in TIMEOUT_LIMITS
+            },
+        )

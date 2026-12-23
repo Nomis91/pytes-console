@@ -39,6 +39,8 @@ Unter **Einstellungen → Geräte & Dienste → Pytes E-BOX Monitor** öffnet da
 | Zeitlimit für alle Detailabfragen pro Durchlauf | 30 s | 5–120 s |
 | Moduldetails und Zellwerte auslesen | Ein | Ein / Aus |
 
+Die eingestellten Wartezeiten sind Startwerte. Bei einem Zeitlimit erhöht der Monitor die Wartezeit für den betroffenen Schritt bis zur Obergrenze in der Tabelle. Die nächste reguläre Abfrage öffnet eine neue TCP-Verbindung. Nach jeweils zehn vollständigen Abfragen nähert sich die Wartezeit wieder dem eingestellten Wert. Beim Neuladen beginnt der Monitor erneut mit den gespeicherten Werten. Über den Eingabefeldern zeigt Home Assistant die aktuell wirksamen Wartezeiten an. Erhöht der Monitor eine Wartezeit, erstellt er einen Hinweis in Home Assistant mit einem Link zum Konsolengerät, sobald dieses registriert ist.
+
 Auch bei ausgeschalteten Details liest jede Abfrage die Modulliste samt den darin enthaltenen Messwerten wie Spannung, Strom und Ladezustand. Bereits angelegte Detail- und Zellsensoren werden als unverfügbar angezeigt. IP-Adresse und TCP-Port lassen sich über **Neu konfigurieren** ändern. Baudrate und die übrigen RS232-Parameter werden am Gateway eingestellt.
 
 Am Konsolengerät unter **Diagnose** zeigt **Gemeldete Module** die Anzahl der vom Master in der jüngsten Modulliste gemeldeten Module. **Kommunikationsstatus** unterscheidet drei Zustände.
@@ -46,6 +48,12 @@ Am Konsolengerät unter **Diagnose** zeigt **Gemeldete Module** die Anzahl der v
 - **Verbunden** – die Modulliste und alle angeforderten Detailabfragen liefern auswertbare Daten.
 - **Eingeschränkt** – die Modulliste ist lesbar, aber mindestens ein gemeldetes Modul liefert keine Livewerte oder mindestens eine Detailabfrage blieb unvollständig. Bereits gelesene Messwerte bleiben verfügbar.
 - **Unterbrochen** – die letzte Abfrage lieferte keine auswertbare Modulliste. Die Integration versucht es beim nächsten Abfrageintervall erneut.
+
+## Gesamtwerte und Modulabweichungen
+
+Am Konsolengerät stehen **Gesamt-SOC**, **Gesamt-SOH** und **Batteriespannung im Mittel**. Jeder Wert ist das arithmetische Mittel der gemeldeten Module und erscheint, sobald alle Module den betreffenden Wert liefern. Für SOH verwendet der Monitor den BMS-Wert oder schätzt ihn aus dem Verhältnis von gemessener Kapazität zu Nennkapazität, begrenzt auf 100 %. Der **Gesamtladestatus** folgt dem mittleren Modulstrom und zeigt bei bis zu ±0,1 A **Ruht** an.
+
+Der Diagnosesensor **Modulabweichungen** nennt bei einer bestätigten Abweichung die beiden Module mit dem niedrigsten und höchsten Wert. Der Monitor meldet eine Differenz ab 0,5 V Batteriespannung oder ab 10 Prozentpunkten SOC oder SOH, wenn dieselben Module in drei aufeinanderfolgenden Abrufen betroffen sind. Für jedes Merkmal müssen dabei Werte von allen gemeldeten Modulen vorliegen. Home Assistant zeigt einen Hinweis mit Link zum Konsolengerät. Drei unauffällige Vergleichsabrufe schließen die Meldung. Die Schwellen dienen der Beobachtung des Modulverbunds.
 
 ## Updates
 

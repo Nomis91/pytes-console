@@ -24,7 +24,7 @@
     "step": {
       "init": {
         "title": "Pytes-Kommunikation",
-        "description": "Lege fest, wie oft und wie ausführlich Home Assistant die Master-Konsole abfragt.",
+        "description": "Aktive Wartezeiten für die nächste Abfrage: TCP-Verbindung {connect_timeout} s, Modulliste {overview_timeout} s, Detailbefehl {command_timeout} s, alle Detailabfragen {detail_timeout} s. Die Felder darunter zeigen die gespeicherten Startwerte für die automatische Anpassung.",
         "data": {
           "scan_interval": "Abfrageintervall (Sekunden)",
           "connect_timeout": "Wartezeit für den TCP-Verbindungsaufbau (Sekunden)",
@@ -52,7 +52,18 @@
           "disconnected": "Unterbrochen"
         }
       },
-      "module_count": {"name": "Gemeldete Module"}
+      "module_count": {"name": "Gemeldete Module"},
+      "average_voltage": {"name": "Batteriespannung im Mittel"},
+      "average_soc": {"name": "Gesamt-SOC"},
+      "average_soh": {"name": "Gesamt-SOH"},
+      "charge_status": {
+        "name": "Gesamtladestatus",
+        "state": {"charging": "Lädt", "discharging": "Entlädt", "idle": "Ruht"}
+      },
+      "module_deviations": {
+        "name": "Modulabweichungen",
+        "state": {"normal": "Unauffällig", "deviation": "Abweichung erkannt", "insufficient_data": "Zu wenig Daten"}
+      }
     }
   },
   "exceptions": {

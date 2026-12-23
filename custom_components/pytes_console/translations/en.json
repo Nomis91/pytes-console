@@ -24,7 +24,7 @@
     "step": {
       "init": {
         "title": "Pytes communication",
-        "description": "Choose how often and in how much detail Home Assistant polls the primary battery console.",
+        "description": "Effective timeouts for the next poll: TCP connection {connect_timeout} s, module list {overview_timeout} s, detail command {command_timeout} s, all detail queries {detail_timeout} s. The fields below show the saved starting values for automatic adjustment.",
         "data": {
           "scan_interval": "Polling interval (seconds)",
           "connect_timeout": "TCP connection timeout (seconds)",
@@ -52,7 +52,18 @@
           "disconnected": "Disconnected"
         }
       },
-      "module_count": {"name": "Reported modules"}
+      "module_count": {"name": "Reported modules"},
+      "average_voltage": {"name": "Average battery voltage"},
+      "average_soc": {"name": "Stack SOC"},
+      "average_soh": {"name": "Stack SOH"},
+      "charge_status": {
+        "name": "Stack charge status",
+        "state": {"charging": "Charging", "discharging": "Discharging", "idle": "Idle"}
+      },
+      "module_deviations": {
+        "name": "Module deviations",
+        "state": {"normal": "Normal", "deviation": "Deviation detected", "insufficient_data": "Insufficient data"}
+      }
     }
   },
   "exceptions": {

@@ -70,7 +70,7 @@ class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
         )
         detail = (
             b"Power 1\r\nVoltage : 52800 mV\r\nSOC Voltage : 0 mV\r\n"
-            b"Real Coulomb : 99000 mAH\r\nTotal Coulomb : 360000000 mAS\r\n"
+            b"Real Coulomb : 99000 mAH\r\nTotal Coulomb : 360000000 mAS\r\nSOH : 99.5%\r\n"
             b"Total Power In : 3600 AS\r\nDischarge Sec. : 3 s\r\n"
             b"System Fault : 0x200 COMM\r\nDevType : E-BOX-48100R-C"
         )
@@ -85,6 +85,7 @@ class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(values["temperature"], 26)
         self.assertEqual(values["capacity_nominal"], 100)
         self.assertEqual(values["capacity_actual"], 99)
+        self.assertEqual(values["soh"], 99.5)
         self.assertEqual(values["charge_total"], 1)
         self.assertEqual(values["discharge_duration"], 3)
         self.assertNotIn("voltage_soc", values)
@@ -143,6 +144,7 @@ class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
         snapshot = await self.read(stream, command_timeout=0.05)
         values = snapshot.modules
         self.assertTrue(snapshot.details_incomplete)
+        self.assertEqual(snapshot.timeout, "command_timeout")
         self.assertEqual(values[1]["voltage"], 52.76)
         self.assertNotIn("cell_01_voltage", values[1])
         self.assertEqual(stream.requests, [b"pwr\n", b"bat 1\n"])
@@ -160,9 +162,45 @@ class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
         stream = ConsoleStream([SHORT + DONE])
         snapshot = await self.read(stream, detail_timeout=0.05)
         self.assertTrue(snapshot.details_incomplete)
+        self.assertEqual(snapshot.timeout, "detail_timeout")
         self.assertEqual(snapshot.modules[1]["voltage"], 52.76)
         self.assertEqual(stream.requests, [b"pwr\n"])
         self.assertTrue(stream.closed)
+
+    async def test_adaptive_reader_uses_a_fresh_connection_after_an_overview_timeout(self):
+        first = ConsoleStream([None])
+        second = ConsoleStream([SHORT + DONE])
+        connect = AsyncMock(side_effect=[(first.reader, first), (second.reader, second)])
+        options = protocol.ReadOptions(overview_timeout=0.05, read_details=False)
+        reader = protocol.AdaptiveReader("gateway", 4196, options)
+
+        with patch.object(protocol.asyncio, "open_connection", connect):
+            with self.assertRaises(protocol.ReadTimeout):
+                await reader.read()
+            self.assertTrue(first.closed)
+            self.assertEqual(reader.options.overview_timeout, 0.1)
+            self.assertEqual(reader.options.connect_timeout, options.connect_timeout)
+            snapshot = await reader.read()
+
+        self.assertEqual(snapshot.modules[1]["voltage"], 52.76)
+        self.assertEqual(first.requests, [b"pwr\n"])
+        self.assertEqual(second.requests, [b"pwr\n"])
+
+    async def test_adaptive_reader_caps_timeouts_and_reduces_them_after_stable_polls(self):
+        options = protocol.ReadOptions(command_timeout=10)
+        reader = protocol.AdaptiveReader("gateway", 4196, options)
+        partial = protocol.BatterySnapshot({1: {"voltage": 52.76}}, True, "command_timeout")
+        complete = protocol.BatterySnapshot(partial.modules, False)
+        polls = [partial, *([complete] * protocol.STABLE_POLLS)]
+
+        with patch.object(protocol, "read_battery", AsyncMock(side_effect=polls)):
+            self.assertIs(await reader.read(), partial)
+            self.assertEqual(reader.options.command_timeout, 15)
+            for _ in range(protocol.STABLE_POLLS):
+                await reader.read()
+
+        self.assertEqual(reader.options.command_timeout, 12)
+        self.assertEqual(reader.options.detail_timeout, options.detail_timeout)
 
     async def test_no_supported_module_data_is_not_a_valid_connection(self):
         stream = ConsoleStream([b"Other device" + DONE])

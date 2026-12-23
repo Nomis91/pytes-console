@@ -1,8 +1,9 @@
 """Read battery telemetry over a transparent Pytes RS232 console connection."""
 
 import asyncio
-from contextlib import suppress
-from dataclasses import dataclass
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass, field, replace
 import re
 from typing import Literal
 
@@ -10,6 +11,13 @@ Reading = int | float | str
 Snapshot = dict[int, dict[str, Reading]]
 MAX_MODULES = 16
 MAX_REPLY = 32_768
+TIMEOUT_LIMITS = {
+    "connect_timeout": 15,
+    "overview_timeout": 30,
+    "command_timeout": 15,
+    "detail_timeout": 120,
+}
+STABLE_POLLS = 10
 
 
 @dataclass(frozen=True)
@@ -29,9 +37,74 @@ class BatterySnapshot:
 
     modules: Snapshot
     details_incomplete: bool
+    timeout: str | None = field(default=None, compare=False)
 
 
 DEFAULT_READ_OPTIONS = ReadOptions()
+
+
+class ReadTimeout(TimeoutError):
+    """A timeout in one specific stage of a console poll."""
+
+    def __init__(self, setting: str) -> None:
+        super().__init__(f"Timed out during {setting.removesuffix('_timeout').replace('_', ' ')}")
+        self.setting = setting
+
+
+@asynccontextmanager
+async def _read_timeout(seconds: float, setting: str) -> AsyncIterator[None]:
+    try:
+        async with asyncio.timeout(seconds):
+            yield
+    except TimeoutError as err:
+        if isinstance(err, ReadTimeout):
+            raise
+        raise ReadTimeout(setting) from err
+
+
+class AdaptiveReader:
+    """Adjust timeouts for one console, starting from the configured values."""
+
+    def __init__(self, host: str, port: int, options: ReadOptions) -> None:
+        self.host = host
+        self.port = port
+        self.baseline = options
+        self.options = options
+        self.stable_polls = 0
+
+    def _increase_timeout(self, setting: str) -> None:
+        current = getattr(self.options, setting)
+        if current < TIMEOUT_LIMITS[setting]:
+            self.options = replace(
+                self.options, **{setting: min(current * 2, TIMEOUT_LIMITS[setting])}
+            )
+
+    async def read(self) -> BatterySnapshot:
+        """Poll once, applying learned timeouts to the next connection."""
+        try:
+            snapshot = await read_battery(self.host, self.port, options=self.options)
+        except (OSError, ValueError) as err:
+            self.stable_polls = 0
+            if isinstance(err, ReadTimeout):
+                self._increase_timeout(err.setting)
+            raise
+
+        if snapshot.details_incomplete:
+            self.stable_polls = 0
+            if snapshot.timeout is not None:
+                self._increase_timeout(snapshot.timeout)
+        else:
+            self.stable_polls += 1
+            if self.stable_polls == STABLE_POLLS:
+                timeouts = {
+                    setting: max(
+                        getattr(self.baseline, setting), getattr(self.options, setting) / 1.25
+                    )
+                    for setting in TIMEOUT_LIMITS
+                }
+                self.options = replace(self.options, **timeouts)
+                self.stable_polls = 0
+        return snapshot
 
 _COMPLETE = re.compile(rb"(?im)^[ \t]*Command completed successfully[ \t]*\r?$")
 _REJECTED = re.compile(
@@ -64,6 +137,7 @@ _TABLE_FIELDS = {
     "temp.st": ("temperature_status", None),
     "b.v.st": ("battery_voltage_status", None),
     "b.t.st": ("battery_temperature_status", None),
+    "soh": ("soh", _PERCENT),
     "barcode": ("serial_number", None),
     "devtype": ("model", None),
 }
@@ -74,6 +148,8 @@ _DETAIL_FIELDS = {
     "current": ("current", _AMP),
     "temperature": ("temperature", _TEMP),
     "coulomb": ("soc", _PERCENT),
+    "soh": ("soh", _PERCENT),
+    "state of health": ("soh", _PERCENT),
     "total coulomb": ("capacity_nominal", None),
     "real coulomb": ("capacity_actual", None),
     "total power in": ("charge_total", (1 / 3600, "AS")),
@@ -107,10 +183,11 @@ class ProtocolError(ValueError):
 
 def _number(raw: str, scale: float, unit: str) -> float | int | None:
     # Table rows imply the units for millivolt, milliamp and millicelsius columns.
-    match = re.fullmatch(r"([+-]?\d{1,16})\s*([a-zA-Z%]*)", raw)
+    decimal = r"(?:\.\d{1,6})?" if unit == "%" else ""
+    match = re.fullmatch(rf"([+-]?\d{{1,16}}{decimal})\s*([a-zA-Z%]*)", raw)
     if not match or (match[2] and match[2].casefold() != unit.casefold()):
         return None
-    value = int(match[1])
+    value = float(match[1]) if "." in match[1] else int(match[1])
     if unit == "%" and not 0 <= value <= 100:
         return None
     if unit == "mV" and value <= 0:
@@ -235,7 +312,8 @@ async def _query(
         raise ValueError("Invalid Pytes read operation")
     command = operation if module is None else f"{operation} {module}"
     reply = bytearray()
-    async with asyncio.timeout(timeout):
+    setting = "overview_timeout" if module is None else "command_timeout"
+    async with _read_timeout(timeout, setting):
         writer.write(command.encode("ascii") + b"\n")
         await writer.drain()
         while chunk := await reader.read(4096):
@@ -263,12 +341,12 @@ async def read_battery(
     host: str, port: int, *, options: ReadOptions = DEFAULT_READ_OPTIONS
 ) -> BatterySnapshot:
     """Poll one battery stack, retaining only readings from completed replies."""
-    async with asyncio.timeout(options.connect_timeout):
+    async with _read_timeout(options.connect_timeout, "connect_timeout"):
         reader, writer = await asyncio.open_connection(host, port)
     try:
         # A TCP reconnect leaves the physical console's input buffer intact.
         # Flush its line and discard the resulting prompt before starting a poll.
-        async with asyncio.timeout(options.command_timeout):
+        async with _read_timeout(options.command_timeout, "command_timeout"):
             writer.write(b"\n")
             await writer.drain()
         with suppress(TimeoutError):
@@ -280,12 +358,19 @@ async def read_battery(
         if not any("voltage" in fields for fields in modules.values()):
             raise ProtocolError("The Pytes console returned no valid module readings")
         details_incomplete = False
+        timeout = None
         if options.read_details:
-            details_incomplete = await _read_details(reader, writer, modules, options)
+            try:
+                details_incomplete = await _read_details(reader, writer, modules, options)
+            except ReadTimeout as err:
+                details_incomplete = True
+                timeout = err.setting
+            except (OSError, ProtocolError):
+                details_incomplete = True
         for fields in modules.values():
             if "voltage" in fields and "current" in fields:
                 fields["power"] = round(fields["voltage"] * fields["current"], 3)
-        return BatterySnapshot(modules, details_incomplete)
+        return BatterySnapshot(modules, details_incomplete, timeout)
     finally:
         writer.close()
         with suppress(OSError):
@@ -301,31 +386,27 @@ async def _read_details(
 ) -> bool:
     """Add detail readings and report whether any detail queries failed."""
     incomplete = False
-    try:
-        async with asyncio.timeout(options.detail_timeout):
-            for module, fields in modules.items():
-                if "voltage" not in fields:
-                    continue
-                await asyncio.sleep(0.1)
-                reply = await _query(
-                    reader, writer, "bat", module, timeout=options.command_timeout
-                )
-                cells = _parse_table(reply, "Battery")
-                for cell, values in cells.items():
-                    fields.update({
-                        f"cell_{cell + 1:02}_{key}": value
-                        for key, value in values.items()
-                    })
-                await asyncio.sleep(0.1)
-                reply = await _query(
-                    reader, writer, "pwr", module, timeout=options.command_timeout
-                )
-                detail = _parse_detail(reply, module)
-                fields.update(detail)
-                if not cells or not detail:
-                    incomplete = True
-    except (OSError, ProtocolError):
-        # A timed-out response may still arrive on the serial stream. Close this
-        # session so it cannot be mistaken for the reply to a later command.
-        return True
+    # On a timeout let the caller close the connection before another command.
+    async with _read_timeout(options.detail_timeout, "detail_timeout"):
+        for module, fields in modules.items():
+            if "voltage" not in fields:
+                continue
+            await asyncio.sleep(0.1)
+            reply = await _query(
+                reader, writer, "bat", module, timeout=options.command_timeout
+            )
+            cells = _parse_table(reply, "Battery")
+            for cell, values in cells.items():
+                fields.update({
+                    f"cell_{cell + 1:02}_{key}": value
+                    for key, value in values.items()
+                })
+            await asyncio.sleep(0.1)
+            reply = await _query(
+                reader, writer, "pwr", module, timeout=options.command_timeout
+            )
+            detail = _parse_detail(reply, module)
+            fields.update(detail)
+            if not cells or not detail:
+                incomplete = True
     return incomplete

@@ -49,6 +49,7 @@ READINGS: Final = {
     "cell_voltage_min": Reading("Minimale Zellspannung", VOLTAGE, SensorDeviceClass.VOLTAGE, MEASUREMENT),
     "cell_voltage_max": Reading("Maximale Zellspannung", VOLTAGE, SensorDeviceClass.VOLTAGE, MEASUREMENT),
     "soc": Reading("Ladezustand", PERCENTAGE, SensorDeviceClass.BATTERY, MEASUREMENT),
+    "soh": Reading("Batteriegesundheit", PERCENTAGE, state_class=MEASUREMENT),
     "charge_remaining": Reading("Restkapazität", "Ah", state_class=MEASUREMENT),
     "capacity_nominal": Reading("Nennkapazität", "Ah"),
     "capacity_actual": Reading("Gemessene Kapazität", "Ah"),
@@ -104,7 +105,15 @@ async def async_setup_entry(
     """Add entities for available fields and discover later arrivals."""
     coordinator = entry.runtime_data
     known: set[tuple[int, str]] = set()
-    async_add_entities([PytesCommunicationStatus(entry), PytesModuleCount(entry)])
+    async_add_entities([
+        PytesCommunicationStatus(entry),
+        PytesModuleCount(entry),
+        PytesStackSensor(entry, "average_voltage", VOLTAGE, SensorDeviceClass.VOLTAGE),
+        PytesStackSensor(entry, "average_soc", PERCENTAGE, SensorDeviceClass.BATTERY),
+        PytesStackSensor(entry, "average_soh", PERCENTAGE),
+        PytesStackSensor(entry, "charge_status"),
+        PytesDeviationStatus(entry),
+    ])
 
     @callback
     def async_discover() -> None:
@@ -171,6 +180,60 @@ class PytesModuleCount(PytesConsoleSensor):
         """Return the number of known modules once the first list has arrived."""
         snapshot = self.coordinator.data
         return None if snapshot is None else len(snapshot.modules)
+
+
+class PytesStackSensor(PytesConsoleSensor):
+    """Publish a value calculated across the modules on the console device."""
+
+    _attr_entity_category = None
+
+    def __init__(
+        self, entry: PytesConfigEntry, key: str, unit: str | None = None,
+        device_class: SensorDeviceClass | None = None,
+    ) -> None:
+        self._attr_translation_key = key
+        super().__init__(entry)
+        if unit is None:
+            self._attr_device_class = SensorDeviceClass.ENUM
+            self._attr_options = ["charging", "discharging", "idle"]
+        else:
+            self._attr_device_class = device_class
+            self._attr_native_unit_of_measurement = unit
+            self._attr_state_class = SensorStateClass.MEASUREMENT
+            self._attr_suggested_display_precision = 2 if unit == VOLTAGE else 1
+
+    @property
+    def native_value(self) -> float | str | None:
+        """Return the mean or charge direction when the relevant readings exist."""
+        snapshot = self.coordinator.data
+        return None if snapshot is None else getattr(snapshot.summary, self._attr_translation_key)
+
+
+class PytesDeviationStatus(PytesConsoleSensor):
+    """Expose confirmed deviations and the module pairs involved."""
+
+    _attr_translation_key = "module_deviations"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["normal", "deviation", "insufficient_data"]
+
+    @property
+    def native_value(self) -> str:
+        snapshot = self.coordinator.data
+        if snapshot is None:
+            return "insufficient_data"
+        if snapshot.deviations:
+            return "deviation"
+        return "normal" if snapshot.summary.compared else "insufficient_data"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, list[int] | list[str]]:
+        snapshot = self.coordinator.data
+        if snapshot is None:
+            return {}
+        return {
+            "compared": sorted(snapshot.summary.compared),
+            **{key: list(pair) for key, pair in snapshot.deviations.items()},
+        }
 
 
 class PytesSensor(CoordinatorEntity, SensorEntity):

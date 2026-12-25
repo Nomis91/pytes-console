@@ -2,12 +2,17 @@
 
 from collections.abc import Mapping
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.loader import async_get_integration
 
 from .coordinator import PytesCoordinator
 from .protocol import DEFAULT_READ_OPTIONS, AdaptiveReader, ReadOptions
@@ -20,6 +25,18 @@ DEFAULT_SCAN_INTERVAL = 30
 READ_DEFAULTS = asdict(DEFAULT_READ_OPTIONS)
 
 type PytesConfigEntry = ConfigEntry[PytesCoordinator]
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Serve the bundled dashboard card once for all console entries."""
+    if "frontend" in hass.config.components:
+        integration = await async_get_integration(hass, DOMAIN)
+        card = "pytes-battery-card.js"
+        url = f"/{DOMAIN}/{card}"
+        path = Path(__file__).parent / "www" / card
+        await hass.http.async_register_static_paths([StaticPathConfig(url, str(path), True)])
+        add_extra_js_url(hass, f"{url}?v={integration.version}")
+    return True
 
 
 def get_read_options(options: Mapping[str, Any]) -> ReadOptions:

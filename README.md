@@ -2,6 +2,18 @@
 
 Die lokale Home-Assistant-Integration liest den Speicher Pytes E-BOX-48100R-C über dessen RS232-Konsole und einen Waveshare **RS232/485/422 TO POE ETH (B)** aus. Für die Einrichtung genügen die TCP-Adresse und der Port des Gateways. Die Integration fragt die Module standardmäßig alle 30 Sekunden ab und legt für jedes gemeldete Modul ein Home-Assistant-Gerät an. Der Treiber verwendet einen direkten TCP-Datenstrom und sendet ausschließlich lesende Pytes-Konsolenbefehle.
 
+## Pytes-Karte im Dashboard
+
+Ab Version 0.5.0 installiert der Marketplace die Karte **Pytes E-BOX Monitor** zusammen mit der Integration. Nach dem Neustart von Home Assistant das Dashboard im Browser neu laden und über **Bearbeiten → Karte hinzufügen → Pytes E-BOX Monitor** die Karte auswählen. Die Integration stellt das JavaScript selbst bereit. Es genügt auch folgende Karteneinstellung im YAML-Editor:
+
+```yaml
+type: custom:pytes-battery-card
+```
+
+Über die Modulauswahl wechselst du zwischen den Akkus. Tippe auf einen Balken, um die Spannung der Zelle mit drei Nachkommastellen abzulesen. Blau und Gelb markieren die niedrigste und höchste Spannung im jeweils angezeigten Modul. Die Balken skalieren sich pro Modul, die Differenz Δ zeigt die Spannweite in Millivolt. Bei fehlenden Werten steht dort die Anzahl der verfügbaren Zellen. Die Freigaben zum Laden und Entladen stammen aus den MOSFET-Meldungen des BMS.
+
+Mit `title` lässt sich die Überschrift setzen, mit `module` das Startmodul auswählen. Bei mehreren Konsolen wählst du mit `entity` einen Pytes-Sensor der gewünschten Konsole aus. Die Karte ordnet die Werte über die Entitätsregistrierung zu, auch nach Umbenennungen. Für die Zellanalyse muss die Option **Moduldetails und Zellwerte auslesen** aktiv sein.
+
 ## Anschluss
 
 | Pytes Master · Console RJ45 | Waveshare · RS232 DB9 |

@@ -1,6 +1,7 @@
 {
   "domain": "pytes_console",
   "name": "Pytes E-BOX Monitor",
+  "after_dependencies": ["frontend"],
   "codeowners": ["@Nomis91"],
   "config_flow": true,
   "documentation": "https://github.com/Nomis91/pytes-console",
@@ -8,5 +9,5 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/Nomis91/pytes-console/issues",
   "requirements": [],
-  "version": "0.4.0"
+  "version": "0.5.0"
 }

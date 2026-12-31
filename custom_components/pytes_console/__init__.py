@@ -65,12 +65,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: PytesConfigEntry) -> boo
 
     coordinator = PytesCoordinator(hass, entry, reader, scan_interval, started)
     entry.runtime_data = coordinator
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    coordinator.setup_ms = round((perf_counter() - started) * 1000, 2)
     first_poll = entry.async_create_background_task(
         hass, coordinator.async_refresh(), name="Pytes initial poll"
     )
     entry.async_on_unload(first_poll.cancel)
+    try:
+        await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    except BaseException:
+        first_poll.cancel()
+        raise
+    coordinator.setup_ms = round((perf_counter() - started) * 1000, 2)
+    if first_poll.done():
+        coordinator.async_update_listeners()
     return True
 
 

@@ -4,6 +4,8 @@ Die lokale Home-Assistant-Integration liest den Speicher Pytes E-BOX-48100R-C ü
 
 Home Assistant startet die erste Abfrage im Hintergrund. Bis zur ersten gültigen Antwort sind die Messwerte unverfügbar. Bei mehreren Modulen stammen Spannung, Strom und Ladezustand vorrangig aus der gemeinsamen Modulliste. Die späteren Einzelabfragen ergänzen fehlende Felder. Zellwerte werden nacheinander gelesen.
 
+Bei vollständigem Konsolenprompt kann der nächste Lesebefehl sofort folgen. Fehlen Details, plant der Monitor einmalig nach fünf Sekunden eine neue Abfrage mit eigener Verbindung. Der Kommunikationsstatus zeigt in den Attributen die Einrichtungszeit (`setup_ms`), die Zeit bis zur ersten gültigen Übersicht (`first_snapshot_ms`) und bis zur ersten erfolgreichen Abfrage aller angeforderten Befehle (`first_complete_ms`). Alle Zeiten beginnen beim Einrichten des Integrationseintrags.
+
 ## Pytes-Karte im Dashboard
 
 Ab Version 0.5.0 installiert der Marketplace die Karte **Pytes E-BOX Monitor** zusammen mit der Integration. Nach dem Neustart von Home Assistant das Dashboard im Browser neu laden und über **Bearbeiten → Karte hinzufügen → Pytes E-BOX Monitor** die Karte auswählen. Die Integration stellt das JavaScript selbst bereit. Es genügt auch folgende Karteneinstellung im YAML-Editor:

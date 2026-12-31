@@ -149,7 +149,7 @@ class PytesCommunicationStatus(PytesConsoleSensor):
     """Distinguish a failed poll from incomplete module readings."""
 
     _attr_translation_key = "communication_status"
-    _attr_unrecorded_attributes = frozenset({"setup_ms", "first_snapshot_ms"})
+    _attr_unrecorded_attributes = frozenset({"setup_ms", "first_snapshot_ms", "first_complete_ms"})
 
     @property
     def extra_state_attributes(self) -> dict[str, float | None]:
@@ -157,6 +157,7 @@ class PytesCommunicationStatus(PytesConsoleSensor):
         return {
             "setup_ms": self.coordinator.setup_ms,
             "first_snapshot_ms": self.coordinator.first_snapshot_ms,
+            "first_complete_ms": self.coordinator.first_complete_ms,
         }
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options: ClassVar[list[str]] = ["connected", "degraded", "disconnected"]

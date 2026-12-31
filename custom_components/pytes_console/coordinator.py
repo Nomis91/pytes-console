@@ -44,11 +44,17 @@ class PytesCoordinator(DataUpdateCoordinator[MonitorSnapshot]):
         self.started = started
         self.setup_ms: float | None = None
         self.first_snapshot_ms: float | None = None
+        self.first_complete_ms: float | None = None
+        self.normal_interval = timedelta(seconds=interval)
+        self._retry_pending = False
         self.entry = entry
         self._active: dict[str, tuple[int, int]] = {}
         self._pending: dict[str, tuple[tuple[int, int] | None, int]] = {}
 
     async def _async_update_data(self) -> MonitorSnapshot:
+        retry = self._retry_pending
+        self._retry_pending = False
+        self.update_interval = self.normal_interval
         previous_options = self.reader.options
         try:
             try:
@@ -74,6 +80,12 @@ class PytesCoordinator(DataUpdateCoordinator[MonitorSnapshot]):
 
         if self.first_snapshot_ms is None:
             self.first_snapshot_ms = round((perf_counter() - self.started) * 1000, 2)
+        if snapshot.details_incomplete and not retry:
+            # Reconnect once soon, keeping the partial poll visible in the meantime.
+            self._retry_pending = True
+            self.update_interval = timedelta(seconds=5)
+        if self.first_complete_ms is None and not snapshot.details_incomplete:
+            self.first_complete_ms = round((perf_counter() - self.started) * 1000, 2)
         summary = summarize(snapshot.modules)
         self._check_deviations(summary)
         return MonitorSnapshot(

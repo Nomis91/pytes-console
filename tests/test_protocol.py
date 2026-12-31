@@ -75,7 +75,9 @@ class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
             b"System Fault : 0x200 COMM\r\nDevType : E-BOX-48100R-C"
         )
         stream = ConsoleStream([SHORT + DONE, cells + DONE, detail + DONE])
-        snapshot = await self.read(stream)
+        with patch.object(protocol.asyncio, "sleep", AsyncMock()) as pause:
+            snapshot = await self.read(stream)
+        pause.assert_not_awaited()
         values = snapshot.modules[1]
         self.assertFalse(snapshot.details_incomplete)
         self.assertEqual(stream.requests, [b"pwr\n", b"bat 1\n", b"pwr 1\n"])
@@ -162,12 +164,12 @@ class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stream.requests, [b"pwr\n"])
 
     async def test_total_detail_budget_keeps_the_overview(self):
-        stream = ConsoleStream([SHORT + DONE])
+        stream = ConsoleStream([SHORT + DONE, None])
         snapshot = await self.read(stream, detail_timeout=0.05)
         self.assertTrue(snapshot.details_incomplete)
         self.assertEqual(snapshot.timeout, "detail_timeout")
         self.assertEqual(snapshot.modules[1]["voltage"], 52.76)
-        self.assertEqual(stream.requests, [b"pwr\n"])
+        self.assertEqual(stream.requests, [b"pwr\n", b"bat 1\n"])
         self.assertTrue(stream.closed)
 
     async def test_adaptive_reader_uses_a_fresh_connection_after_an_overview_timeout(self):

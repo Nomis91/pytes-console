@@ -365,7 +365,7 @@ async def read_battery(
         timeout = None
         if options.read_details:
             try:
-                details_incomplete = await _read_details(reader, writer, modules, options)
+                details_incomplete = await _read_details(reader, writer, modules, options, overview)
             except ReadTimeout as err:
                 details_incomplete = True
                 timeout = err.setting
@@ -387,6 +387,7 @@ async def _read_details(
     writer: asyncio.StreamWriter,
     modules: Snapshot,
     options: ReadOptions,
+    previous_reply: str,
 ) -> bool:
     """Add detail readings and report whether any detail queries failed."""
     incomplete = False
@@ -395,7 +396,8 @@ async def _read_details(
         for module, fields in modules.items():
             if "voltage" not in fields:
                 continue
-            await asyncio.sleep(0.1)
+            if not _PROMPT.search(previous_reply.encode("ascii", errors="replace")):
+                await asyncio.sleep(0.1)
             reply = await _query(
                 reader, writer, "bat", module, timeout=options.command_timeout
             )
@@ -405,11 +407,13 @@ async def _read_details(
                     f"cell_{cell + 1:02}_{key}": value
                     for key, value in values.items()
                 })
-            await asyncio.sleep(0.1)
+            if not _PROMPT.search(reply.encode("ascii", errors="replace")):
+                await asyncio.sleep(0.1)
             reply = await _query(
                 reader, writer, "pwr", module, timeout=options.command_timeout
             )
             detail = _parse_detail(reply, module)
+            previous_reply = reply
             # Keep the stack-wide overview coherent across sequential detail reads.
             for key, value in detail.items():
                 fields.setdefault(key, value)

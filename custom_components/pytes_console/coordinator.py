@@ -1,8 +1,10 @@
 """Poll a Pytes console and report persistent module deviations."""
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import timedelta
+from time import perf_counter
 
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntry
@@ -10,7 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .protocol import AdaptiveReader, Snapshot, TIMEOUT_LIMITS
+from .protocol import TIMEOUT_LIMITS, AdaptiveReader, Snapshot
 from .summary import StackSummary, summarize
 
 LOGGER = logging.getLogger(__name__)
@@ -31,13 +33,17 @@ class PytesCoordinator(DataUpdateCoordinator[MonitorSnapshot]):
     """Hold the learned communication settings and track confirmed deviations."""
 
     def __init__(
-        self, hass: HomeAssistant, entry: ConfigEntry, reader: AdaptiveReader, interval: int
+        self, hass: HomeAssistant, entry: ConfigEntry, reader: AdaptiveReader, interval: int,
+        started: float,
     ) -> None:
         super().__init__(
             hass, LOGGER, config_entry=entry, name=entry.domain,
             update_interval=timedelta(seconds=interval), always_update=False,
         )
         self.reader = reader
+        self.started = started
+        self.setup_ms: float | None = None
+        self.first_snapshot_ms: float | None = None
         self.entry = entry
         self._active: dict[str, tuple[int, int]] = {}
         self._pending: dict[str, tuple[tuple[int, int] | None, int]] = {}
@@ -45,7 +51,13 @@ class PytesCoordinator(DataUpdateCoordinator[MonitorSnapshot]):
     async def _async_update_data(self) -> MonitorSnapshot:
         previous_options = self.reader.options
         try:
-            snapshot = await self.reader.read()
+            try:
+                snapshot = await self.reader.read()
+            except (OSError, ValueError):
+                self._pending.clear()
+                # The previous session has closed. Give late serial replies time to drain.
+                await asyncio.sleep(1)
+                snapshot = await self.reader.read()
         except (OSError, ValueError) as err:
             self._pending.clear()
             message = str(err) or type(err).__name__
@@ -60,6 +72,8 @@ class PytesCoordinator(DataUpdateCoordinator[MonitorSnapshot]):
             if increased:
                 self._notify_optimization()
 
+        if self.first_snapshot_ms is None:
+            self.first_snapshot_ms = round((perf_counter() - self.started) * 1000, 2)
         summary = summarize(snapshot.modules)
         self._check_deviations(summary)
         return MonitorSnapshot(

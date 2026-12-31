@@ -2,9 +2,9 @@
 
 import asyncio
 import importlib.util
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -81,7 +81,10 @@ class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(stream.requests, [b"pwr\n", b"bat 1\n", b"pwr 1\n"])
         self.assertTrue(stream.closed)
         self.assertEqual(values["status"], "Dischg")
-        self.assertEqual(values["power"], -79.2)
+        # The later detail reply reports 52.800 V. Keep the common overview
+        # timestamp for module comparisons and derived power.
+        self.assertEqual(values["voltage"], 52.76)
+        self.assertEqual(values["power"], -79.14)
         self.assertEqual(values["temperature"], 26)
         self.assertEqual(values["capacity_nominal"], 100)
         self.assertEqual(values["capacity_actual"], 99)

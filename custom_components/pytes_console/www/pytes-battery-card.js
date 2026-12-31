@@ -165,7 +165,14 @@ if (!customElements.get("pytes-battery-card")) {
         return;
       }
       if (!before || before.language !== hass.language || before.locale !== hass.locale ||
-          this.sources?.some((id) => hass.states[id] !== before.states[id])) this.render();
+          this.sources?.some((id) => hass.states[id] !== before.states[id])) {
+        if (this.frame == null) {
+          this.frame = requestAnimationFrame(() => {
+            this.frame = null;
+            this.render();
+          });
+        }
+      }
     }
 
     get de() { return this.current?.language?.startsWith("de"); }

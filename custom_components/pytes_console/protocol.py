@@ -1,10 +1,10 @@
 """Read battery telemetry over a transparent Pytes RS232 console connection."""
 
 import asyncio
+import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field, replace
-import re
 from typing import Literal
 
 Reading = int | float | str
@@ -239,10 +239,9 @@ def _read_row(columns: list[str], raw: list[str]) -> dict[str, Reading]:
             continue
         if column in _TABLE_FIELDS:
             key, numeric = _TABLE_FIELDS[column]
-            if column == "temp.st" and "base.st" not in columns:
-                # The short pwr header labels the basic operating-state column Temp.St.
-                if value.lower() in _STATUS:
-                    key = "status"
+            # The short pwr header labels the basic operating-state column Temp.St.
+            if column == "temp.st" and "base.st" not in columns and value.lower() in _STATUS:
+                key = "status"
             _store(fields, key, value, numeric)
     return fields
 
@@ -252,9 +251,9 @@ def _parse_table(reply: str, heading: str) -> Snapshot:
     result: Snapshot = {}
     for line in reply.splitlines():
         line = line.strip()
-        if re.match(rf"^{heading}\s+Volt\s", line, re.I):
+        if re.match(rf"^{heading}\s+Volt\s", line, re.IGNORECASE):
             line = re.sub(r"\b(Base|Volt\.|Curr\.|Temp\.)\s+State\b",
-                          lambda part: part[1].rstrip(".") + ".St", line, flags=re.I)
+                          lambda part: part[1].rstrip(".") + ".St", line, flags=re.IGNORECASE)
             columns = line.lower().split()[1:]
             continue
         if not columns:
@@ -351,8 +350,13 @@ async def read_battery(
             await writer.drain()
         with suppress(TimeoutError):
             async with asyncio.timeout(0.5):
-                while await reader.read(4096):
-                    pass
+                greeting = bytearray()
+                while chunk := await reader.read(4096):
+                    greeting.extend(chunk)
+                    if len(greeting) > MAX_REPLY:
+                        raise ProtocolError("Pytes greeting exceeded the size limit")
+                    if _PROMPT.search(greeting):
+                        break
         overview = await _query(reader, writer, "pwr", timeout=options.overview_timeout)
         modules = _parse_table(overview, "Power")
         if not any("voltage" in fields for fields in modules.values()):
@@ -406,7 +410,9 @@ async def _read_details(
                 reader, writer, "pwr", module, timeout=options.command_timeout
             )
             detail = _parse_detail(reply, module)
-            fields.update(detail)
+            # Keep the stack-wide overview coherent across sequential detail reads.
+            for key, value in detail.items():
+                fields.setdefault(key, value)
             if not cells or not detail:
                 incomplete = True
     return incomplete

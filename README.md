@@ -2,6 +2,8 @@
 
 Die lokale Home-Assistant-Integration liest den Speicher Pytes E-BOX-48100R-C über dessen RS232-Konsole und einen Waveshare **RS232/485/422 TO POE ETH (B)** aus. Für die Einrichtung genügen die TCP-Adresse und der Port des Gateways. Die Integration fragt die Module standardmäßig alle 30 Sekunden ab und legt für jedes gemeldete Modul ein Home-Assistant-Gerät an. Der Treiber verwendet einen direkten TCP-Datenstrom und sendet ausschließlich lesende Pytes-Konsolenbefehle.
 
+Home Assistant startet die erste Abfrage im Hintergrund. Bis zur ersten gültigen Antwort sind die Messwerte unverfügbar. Bei mehreren Modulen stammen Spannung, Strom und Ladezustand vorrangig aus der gemeinsamen Modulliste. Die späteren Einzelabfragen ergänzen fehlende Felder. Zellwerte werden nacheinander gelesen.
+
 ## Pytes-Karte im Dashboard
 
 Ab Version 0.5.0 installiert der Marketplace die Karte **Pytes E-BOX Monitor** zusammen mit der Integration. Nach dem Neustart von Home Assistant das Dashboard im Browser neu laden und über **Bearbeiten → Karte hinzufügen → Pytes E-BOX Monitor** die Karte auswählen. Die Integration stellt das JavaScript selbst bereit. Es genügt auch folgende Karteneinstellung im YAML-Editor:

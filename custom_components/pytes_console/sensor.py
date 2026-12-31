@@ -2,7 +2,7 @@
 
 import re
 from dataclasses import dataclass
-from typing import Final
+from typing import ClassVar, Final
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -117,7 +117,7 @@ async def async_setup_entry(
 
     @callback
     def async_discover() -> None:
-        if not coordinator.last_update_success:
+        if not coordinator.last_update_success or coordinator.data is None:
             return
         fresh = [
             (module, key)
@@ -149,8 +149,17 @@ class PytesCommunicationStatus(PytesConsoleSensor):
     """Distinguish a failed poll from incomplete module readings."""
 
     _attr_translation_key = "communication_status"
+    _attr_unrecorded_attributes = frozenset({"setup_ms", "first_snapshot_ms"})
+
+    @property
+    def extra_state_attributes(self) -> dict[str, float | None]:
+        """Show integration setup and first valid data latency separately."""
+        return {
+            "setup_ms": self.coordinator.setup_ms,
+            "first_snapshot_ms": self.coordinator.first_snapshot_ms,
+        }
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = ["connected", "degraded", "disconnected"]
+    _attr_options: ClassVar[list[str]] = ["connected", "degraded", "disconnected"]
 
     @property
     def available(self) -> bool:
@@ -214,7 +223,7 @@ class PytesDeviationStatus(PytesConsoleSensor):
 
     _attr_translation_key = "module_deviations"
     _attr_device_class = SensorDeviceClass.ENUM
-    _attr_options = ["normal", "deviation", "insufficient_data"]
+    _attr_options: ClassVar[list[str]] = ["normal", "deviation", "insufficient_data"]
 
     @property
     def native_value(self) -> str:
@@ -269,4 +278,5 @@ class PytesSensor(CoordinatorEntity, SensorEntity):
     @property
     def native_value(self) -> int | float | str | None:
         """Return the most recent value for the field."""
-        return self.coordinator.data.modules.get(self.module, {}).get(self.key)
+        snapshot = self.coordinator.data
+        return None if snapshot is None else snapshot.modules.get(self.module, {}).get(self.key)

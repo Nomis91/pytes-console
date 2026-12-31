@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import asdict
 from pathlib import Path
+from time import perf_counter
 from typing import Any
 
 from homeassistant.components.frontend import add_extra_js_url
@@ -55,17 +56,21 @@ def console_device_info(entry: PytesConfigEntry) -> DeviceInfo:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: PytesConfigEntry) -> bool:
-    """Fetch the first snapshot before setting up entities."""
+    """Set up diagnostics and start the first poll in the background."""
+    started = perf_counter()
     host = entry.data[CONF_HOST]
     port = entry.data[CONF_PORT]
     reader = AdaptiveReader(host, port, get_read_options(entry.options))
     scan_interval = entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
 
-    coordinator = PytesCoordinator(hass, entry, reader, scan_interval)
-    # The console diagnostics must load even if the gateway is down at startup.
-    await coordinator.async_refresh()
+    coordinator = PytesCoordinator(hass, entry, reader, scan_interval, started)
     entry.runtime_data = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    coordinator.setup_ms = round((perf_counter() - started) * 1000, 2)
+    first_poll = entry.async_create_background_task(
+        hass, coordinator.async_refresh(), name="Pytes initial poll"
+    )
+    entry.async_on_unload(first_poll.cancel)
     return True
 
 

@@ -9,9 +9,10 @@ from typing import Any
 from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_HOST, CONF_PORT, Platform
+from homeassistant.const import CONF_HOST, CONF_PORT, EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
@@ -60,7 +61,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: PytesConfigEntry) -> boo
     started = perf_counter()
     host = entry.data[CONF_HOST]
     port = entry.data[CONF_PORT]
-    reader = AdaptiveReader(host, port, get_read_options(entry.options))
+    reader = AdaptiveReader(
+        host, port, get_read_options(entry.options), keep_alive=entry.options.get("keep_alive", False)
+    )
     scan_interval = entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
 
     coordinator = PytesCoordinator(hass, entry, reader, scan_interval, started)
@@ -73,7 +76,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: PytesConfigEntry) -> boo
         await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     except BaseException:
         first_poll.cancel()
+        await coordinator.close()
         raise
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, coordinator.stop))
     coordinator.setup_ms = round((perf_counter() - started) * 1000, 2)
     if first_poll.done():
         coordinator.async_update_listeners()
@@ -84,5 +89,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: PytesConfigEntry) -> bo
     """Unload the entities and their polling listeners."""
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
-    entry.runtime_data.clear_notifications()
+    await entry.runtime_data.close()
     return True
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: PytesConfigEntry) -> None:
+    """Remove private monitoring history when the console is deleted."""
+    await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}", private=True).async_remove()

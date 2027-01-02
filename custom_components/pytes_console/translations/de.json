@@ -4,11 +4,17 @@
       "user": {
         "title": "Pytes-Konsole verbinden",
         "description": "Adresse des transparenten TCP-Servers am RS232-Console-Port der Masterbatterie.",
-        "data": {"host": "IP-Adresse oder Hostname", "port": "TCP-Port"}
+        "data": {
+          "host": "IP-Adresse oder Hostname",
+          "port": "TCP-Port"
+        }
       },
       "reconfigure": {
         "title": "Adresse der Pytes-Konsole ändern",
-        "data": {"host": "IP-Adresse oder Hostname", "port": "TCP-Port"}
+        "data": {
+          "host": "IP-Adresse oder Hostname",
+          "port": "TCP-Port"
+        }
       }
     },
     "error": {
@@ -31,17 +37,28 @@
           "overview_timeout": "Wartezeit für die Modulliste (Sekunden)",
           "command_timeout": "Wartezeit pro Detailbefehl (Sekunden)",
           "detail_timeout": "Zeitlimit für alle Detailabfragen pro Durchlauf (Sekunden)",
-          "read_details": "Moduldetails und Zellwerte auslesen"
+          "read_details": "Moduldetails und Zellwerte auslesen",
+          "adaptive_polling": "Abfrage an Leistung anpassen",
+          "active_interval": "Intervall unter Last (Sekunden)",
+          "idle_interval": "Intervall bei Ruhe (Sekunden)",
+          "active_power": "Lastschwelle (W)",
+          "reserve_soc": "Rechnerische SOC-Reserve (%)",
+          "keep_alive": "TCP-Verbindung offen halten"
         },
         "data_description": {
-          "read_details": "Bei ausgeschalteter Option bleiben die Modulliste und ihre grundlegenden Messwerte verfügbar. Detail- und Zellsensoren werden unverfügbar."
+          "read_details": "Bei ausgeschalteter Option bleiben die Modulliste und ihre grundlegenden Messwerte verfügbar. Detail- und Zellsensoren werden unverfügbar.",
+          "adaptive_polling": "Ab der Lastschwelle höchstens das Lastintervall, unter 50 W mindestens das Ruheintervall. Dazwischen gilt das normale Intervall.",
+          "reserve_soc": "Nur für die Schätzung der nutzbaren Energie und Restlaufzeit. Ändert keine BMS-Einstellungen.",
+          "keep_alive": "Nur bei exklusiv genutzter Konsole. Bei Fehlern vorübergehend Einzelverbindungen verwenden."
         }
       }
     }
   },
   "entity": {
     "button": {
-      "scan_modules": {"name": "Nach neuen Modulen suchen"}
+      "scan_modules": {
+        "name": "Nach neuen Modulen suchen"
+      }
     },
     "sensor": {
       "communication_status": {
@@ -52,17 +69,63 @@
           "disconnected": "Unterbrochen"
         }
       },
-      "module_count": {"name": "Gemeldete Module"},
-      "average_voltage": {"name": "Batteriespannung im Mittel"},
-      "average_soc": {"name": "Gesamt-SOC"},
-      "average_soh": {"name": "Gesamt-SOH"},
+      "module_count": {
+        "name": "Gemeldete Module"
+      },
+      "average_voltage": {
+        "name": "Batteriespannung im Mittel"
+      },
+      "average_soc": {
+        "name": "Gesamt-SOC"
+      },
+      "average_soh": {
+        "name": "Gesamt-SOH"
+      },
       "charge_status": {
         "name": "Gesamtladestatus",
-        "state": {"charging": "Lädt", "discharging": "Entlädt", "idle": "Ruht"}
+        "state": {
+          "charging": "Lädt",
+          "discharging": "Entlädt",
+          "idle": "Ruht"
+        }
       },
       "module_deviations": {
         "name": "Modulabweichungen",
-        "state": {"normal": "Unauffällig", "deviation": "Abweichung erkannt", "insufficient_data": "Zu wenig Daten"}
+        "state": {
+          "normal": "Unauffällig",
+          "deviation": "Abweichung erkannt",
+          "insufficient_data": "Zu wenig Daten"
+        }
+      },
+      "total_current": {
+        "name": "Gesamtstrom"
+      },
+      "total_power": {
+        "name": "Gesamtleistung"
+      },
+      "usable_energy": {
+        "name": "Nutzbare Restenergie"
+      },
+      "free_energy": {
+        "name": "Freie Speicherkapazität"
+      },
+      "time_to_limit": {
+        "name": "Zeit bis voll oder Reserve"
+      },
+      "health_score": {
+        "name": "Zustandsbewertung"
+      },
+      "link_quality": {
+        "name": "Kommunikationsqualität 24 h"
+      },
+      "alerts": {
+        "name": "Meldungen",
+        "state": {
+          "ok": "Unauffällig",
+          "info": "Hinweis",
+          "warning": "Warnung",
+          "critical": "Kritisch"
+        }
       }
     }
   },

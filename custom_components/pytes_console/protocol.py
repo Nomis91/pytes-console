@@ -2,9 +2,11 @@
 
 import asyncio
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from time import perf_counter
 from typing import Literal
 
 Reading = int | float | str
@@ -18,6 +20,7 @@ TIMEOUT_LIMITS = {
     "detail_timeout": 120,
 }
 STABLE_POLLS = 10
+_timings: ContextVar[dict[str, float] | None] = ContextVar("pytes_times", default=None)
 
 
 @dataclass(frozen=True)
@@ -53,24 +56,62 @@ class ReadTimeout(TimeoutError):
 
 @asynccontextmanager
 async def _read_timeout(seconds: float, setting: str) -> AsyncIterator[None]:
+    started = perf_counter()
     try:
         async with asyncio.timeout(seconds):
             yield
+        times = _timings.get()
+        if times is not None:
+            times[setting] = max(times.get(setting, 0), perf_counter() - started)
     except TimeoutError as err:
         if isinstance(err, ReadTimeout):
             raise
         raise ReadTimeout(setting) from err
 
 
+class ConsoleSession:
+    """Keep at most one clean, idle connection per entry."""
+
+    def __init__(self) -> None:
+        self.stream: tuple[asyncio.StreamReader, asyncio.StreamWriter] | None = None
+        self.cooldown = 0
+        self.reused = False
+
+    def close(self) -> None:
+        if self.stream:
+            self.stream[1].close()
+            self.stream = None
+        self.reused = False
+
+    def reset(self) -> None:
+        self.close()
+        self.cooldown = STABLE_POLLS
+
+
 class AdaptiveReader:
     """Adjust timeouts for one console, starting from the configured values."""
 
-    def __init__(self, host: str, port: int, options: ReadOptions) -> None:
+    def __init__(self, host: str, port: int, options: ReadOptions, *, keep_alive: bool = False) -> None:
         self.host = host
         self.port = port
         self.baseline = options
         self.options = options
         self.stable_polls = 0
+        self.session = ConsoleSession() if keep_alive else None
+        self.timings: dict[str, float] = {}
+        self._peaks: dict[str, float] = {}
+
+    def reset(self) -> None:
+        if self.session:
+            self.session.reset()
+
+    def restore(self, learned: dict) -> None:
+        """Only restore bounded values above the user's configured minimum."""
+        self.options = replace(self.baseline, **{
+            key: learned[key] for key, limit in TIMEOUT_LIMITS.items()
+            if type(learned.get(key)) in (int, float)
+            and getattr(self.baseline, key) <= learned[key] <= limit
+        })
 
     def _increase_timeout(self, setting: str) -> None:
         current = getattr(self.options, setting)
@@ -79,30 +120,45 @@ class AdaptiveReader:
                 self.options, **{setting: min(current * 2, TIMEOUT_LIMITS[setting])}
             )
 
-    async def read(self) -> BatterySnapshot:
+    async def read(
+        self, overview: Callable[[Snapshot], None] | None = None, *, basic: bool = False,
+    ) -> BatterySnapshot:
         """Poll once, applying learned timeouts to the next connection."""
+        options = replace(self.options, read_details=False) if basic else self.options
+        self.timings = {}
+        token = _timings.set(self.timings)
         try:
-            snapshot = await read_battery(self.host, self.port, options=self.options)
+            snapshot = await read_battery(
+                self.host, self.port, options=options, session=self.session, on_overview=overview,
+            )
         except (OSError, ValueError) as err:
+            self.reset()
             self.stable_polls = 0
             if isinstance(err, ReadTimeout):
                 self._increase_timeout(err.setting)
             raise
+        finally:
+            _timings.reset(token)
 
         if snapshot.details_incomplete:
+            self.reset()
             self.stable_polls = 0
             if snapshot.timeout is not None:
                 self._increase_timeout(snapshot.timeout)
-        else:
+        elif not basic:
+            for key, elapsed in self.timings.items():
+                self._peaks[key] = max(elapsed, self._peaks.get(key, 0))
             self.stable_polls += 1
             if self.stable_polls == STABLE_POLLS:
                 timeouts = {
-                    setting: max(
-                        getattr(self.baseline, setting), getattr(self.options, setting) / 1.25
-                    )
+                    setting: min(TIMEOUT_LIMITS[setting], max(
+                        getattr(self.baseline, setting), getattr(self.options, setting) / 1.25,
+                        round(self._peaks.get(setting, 0) * 1.5, 2),
+                    ))
                     for setting in TIMEOUT_LIMITS
                 }
                 self.options = replace(self.options, **timeouts)
+                self._peaks.clear()
                 self.stable_polls = 0
         return snapshot
 
@@ -337,11 +393,23 @@ async def _query(
 
 
 async def read_battery(
-    host: str, port: int, *, options: ReadOptions = DEFAULT_READ_OPTIONS
+    host: str, port: int, *, options: ReadOptions = DEFAULT_READ_OPTIONS,
+    session: ConsoleSession | None = None,
+    on_overview: Callable[[Snapshot], None] | None = None,
 ) -> BatterySnapshot:
     """Poll one battery stack, retaining only readings from completed replies."""
-    async with _read_timeout(options.connect_timeout, "connect_timeout"):
-        reader, writer = await asyncio.open_connection(host, port)
+    if session and session.stream and session.stream[0].at_eof():
+        session.reset()
+    if session and session.stream:
+        reader, writer = session.stream
+        session.stream = None
+        session.reused = True
+    else:
+        if session:
+            session.reused = False
+        async with _read_timeout(options.connect_timeout, "connect_timeout"):
+            reader, writer = await asyncio.open_connection(host, port)
+    keep = False
     try:
         # A TCP reconnect leaves the physical console's input buffer intact.
         # Flush its line and discard the resulting prompt before starting a poll.
@@ -357,10 +425,16 @@ async def read_battery(
                         raise ProtocolError("Pytes greeting exceeded the size limit")
                     if _PROMPT.search(greeting):
                         break
+        if session and session.reused and not _PROMPT.search(greeting):
+            raise ProtocolError("No console prompt on retained connection")
         overview = await _query(reader, writer, "pwr", timeout=options.overview_timeout)
         modules = _parse_table(overview, "Power")
         if not any("voltage" in fields for fields in modules.values()):
             raise ProtocolError("The Pytes console returned no valid module readings")
+        if on_overview:
+            early = {index: fields.copy() for index, fields in modules.items()}
+            _add_power(early)
+            on_overview(early)
         details_incomplete = False
         timeout = None
         if options.read_details:
@@ -371,15 +445,26 @@ async def read_battery(
                 timeout = err.setting
             except (OSError, ProtocolError):
                 details_incomplete = True
-        for fields in modules.values():
-            if "voltage" in fields and "current" in fields:
-                fields["power"] = round(fields["voltage"] * fields["current"], 3)
+        _add_power(modules)
+        if session and not details_incomplete:
+            if session.cooldown:
+                session.cooldown -= 1
+            else:
+                session.stream = (reader, writer)
+                keep = True
         return BatterySnapshot(modules, details_incomplete, timeout)
     finally:
-        writer.close()
-        with suppress(OSError):
-            async with asyncio.timeout(DEFAULT_READ_OPTIONS.connect_timeout):
-                await writer.wait_closed()
+        if not keep:
+            writer.close()
+            with suppress(OSError):
+                async with asyncio.timeout(DEFAULT_READ_OPTIONS.connect_timeout):
+                    await writer.wait_closed()
+
+
+def _add_power(modules: Snapshot) -> None:
+    for fields in modules.values():
+        if "voltage" in fields and "current" in fields:
+            fields["power"] = round(fields["voltage"] * fields["current"], 3)
 
 
 async def _read_details(

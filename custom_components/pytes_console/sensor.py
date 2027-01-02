@@ -14,6 +14,7 @@ from homeassistant.const import (
     EntityCategory,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
+    UnitOfEnergy,
     UnitOfPower,
     UnitOfTemperature,
     UnitOfTime,
@@ -24,6 +25,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import DOMAIN, PytesConfigEntry, console_device_info
+from .monitoring import LEVELS
+from .protocol import TIMEOUT_LIMITS
 
 
 @dataclass(frozen=True)
@@ -113,6 +116,14 @@ async def async_setup_entry(
         PytesStackSensor(entry, "average_soh", PERCENTAGE),
         PytesStackSensor(entry, "charge_status"),
         PytesDeviationStatus(entry),
+        PytesAlerts(entry),
+        PytesMetric(entry, "total_current", UnitOfElectricCurrent.AMPERE, SensorDeviceClass.CURRENT),
+        PytesMetric(entry, "total_power", UnitOfPower.WATT, SensorDeviceClass.POWER),
+        PytesMetric(entry, "usable_energy", UnitOfEnergy.KILO_WATT_HOUR, SensorDeviceClass.ENERGY_STORAGE),
+        PytesMetric(entry, "free_energy", UnitOfEnergy.KILO_WATT_HOUR, SensorDeviceClass.ENERGY_STORAGE),
+        PytesMetric(entry, "time_to_limit", UnitOfTime.MINUTES, SensorDeviceClass.DURATION),
+        PytesMetric(entry, "health_score", PERCENTAGE),
+        PytesMetric(entry, "link_quality", PERCENTAGE),
     ])
 
     @callback
@@ -133,7 +144,20 @@ async def async_setup_entry(
     entry.async_on_unload(coordinator.async_add_listener(async_discover))
 
 
-class PytesConsoleSensor(CoordinatorEntity, SensorEntity):
+class PytesEntity(CoordinatorEntity, SensorEntity):
+    """Write only changed states, including loss and recovery of availability."""
+
+    _published = None
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        current = (self.available, self.native_value, self.extra_state_attributes)
+        if self._published != current:
+            self._published = current
+            super()._handle_coordinator_update()
+
+
+class PytesConsoleSensor(PytesEntity):
     """A diagnostic sensor shared by the modules of a console."""
 
     _attr_has_entity_name = True
@@ -145,20 +169,96 @@ class PytesConsoleSensor(CoordinatorEntity, SensorEntity):
         self._attr_device_info = console_device_info(entry)
 
 
+class PytesMetric(PytesConsoleSensor):
+    """A calculated measurement for the entire stack or the console."""
+
+    def __init__(self, entry, key, unit, device_class=None):
+        self._attr_translation_key = key
+        super().__init__(entry)
+        self._attr_native_unit_of_measurement = unit
+        self._attr_device_class = device_class
+        self._attr_state_class = MEASUREMENT
+        self._attr_suggested_display_precision = 2 if unit == UnitOfEnergy.KILO_WATT_HOUR else 1
+        if key != "link_quality":
+            self._attr_entity_category = None
+
+    @property
+    def available(self):
+        return (self._attr_translation_key == "link_quality" or super().available) and (
+            self.native_value is not None
+        )
+
+    @property
+    def native_value(self):
+        key = self._attr_translation_key
+        if key == "link_quality":
+            return self.coordinator.quality.get(key)
+        snapshot = self.coordinator.data
+        return snapshot.metrics.get(key) if snapshot else None
+
+    @property
+    def extra_state_attributes(self):
+        if self._attr_translation_key == "link_quality":
+            return {k: v for k, v in self.coordinator.quality.items() if k != "link_quality"}
+        if self._attr_translation_key == "health_score" and self.coordinator.data:
+            return self.coordinator.data.metrics.get("health_details")
+        return None
+
+
+class PytesAlerts(PytesConsoleSensor):
+    """Keep warnings visible even when the console is offline."""
+
+    _attr_translation_key = "alerts"
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options: ClassVar[list[str]] = list(LEVELS)
+
+    @property
+    def available(self):
+        return True
+
+    @property
+    def native_value(self):
+        if self.coordinator.data is None and not self.coordinator.messages:
+            return None
+        return self.coordinator.level
+
+    @property
+    def extra_state_attributes(self):
+        return {"messages": self.coordinator.messages}
+
+
 class PytesCommunicationStatus(PytesConsoleSensor):
     """Distinguish a failed poll from incomplete module readings."""
 
     _attr_translation_key = "communication_status"
-    _attr_unrecorded_attributes = frozenset({"setup_ms", "first_snapshot_ms", "first_complete_ms"})
+    _attr_unrecorded_attributes = frozenset({
+        "setup_ms", "first_snapshot_ms", "first_complete_ms", "cached",
+        "sample_time", "cycle_id", "timings_ms",
+    })
 
     @property
-    def extra_state_attributes(self) -> dict[str, float | None]:
+    def extra_state_attributes(self) -> dict:
         """Show integration setup and first valid data latency separately."""
-        return {
-            "setup_ms": self.coordinator.setup_ms,
-            "first_snapshot_ms": self.coordinator.first_snapshot_ms,
-            "first_complete_ms": self.coordinator.first_complete_ms,
+        coord = self.coordinator
+        reader = coord.reader
+        snapshot = coord.data if coord.last_update_success else None
+        attrs = {
+            "setup_ms": coord.setup_ms,
+            "first_snapshot_ms": coord.first_snapshot_ms,
+            "first_complete_ms": coord.first_complete_ms,
+            "phase": snapshot.phase if snapshot else "offline",
+            "interval_s": coord.update_interval.total_seconds(),
+            "timeouts_s": {k: getattr(reader.options, k) for k in TIMEOUT_LIMITS},
+            "timings_ms": {k.removesuffix("_timeout"): round(v * 1000, 1)
+                           for k, v in reader.timings.items()},
+            "tcp_reused": bool(reader.session and reader.session.reused),
         }
+        if snapshot:
+            attrs.update(sample_time=snapshot.sample_time, cycle_id=snapshot.cycle_id)
+        elif coord.cached:
+            attrs["cached"] = coord.cached
+        return attrs
+
     _attr_device_class = SensorDeviceClass.ENUM
     _attr_options: ClassVar[list[str]] = ["connected", "degraded", "disconnected"]
 
@@ -246,7 +346,7 @@ class PytesDeviationStatus(PytesConsoleSensor):
         }
 
 
-class PytesSensor(CoordinatorEntity, SensorEntity):
+class PytesSensor(PytesEntity):
     """A read-only value of a module or one of its cells."""
 
     _attr_has_entity_name = True

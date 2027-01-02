@@ -1,9 +1,9 @@
 """Verify stack summaries and module deviation detection."""
 
 import importlib.util
-from pathlib import Path
 import sys
 import unittest
+from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location(
@@ -54,4 +54,3 @@ class StackSummaryTest(unittest.TestCase):
         self.assertEqual(result.charge_status, "idle")
         self.assertFalse(result.compared)
         self.assertFalse(result.deviations)
-

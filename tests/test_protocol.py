@@ -55,6 +55,40 @@ class ConsoleStream:
 
 
 class PytesProtocolTest(unittest.IsolatedAsyncioTestCase):
+    async def test_retained_stream_reuses_only_complete_replies(self):
+        stream = ConsoleStream([SHORT + DONE, SHORT + DONE, b"broken" + DONE])
+        connect = AsyncMock(return_value=(stream.reader, stream))
+        reader = protocol.AdaptiveReader(
+            "gateway", 4196, protocol.ReadOptions(read_details=False), keep_alive=True
+        )
+        early = []
+        with patch.object(protocol.asyncio, "open_connection", connect):
+            snapshot = await reader.read(early.append)
+            self.assertEqual(early[0][1]["power"], -79.14)
+            self.assertIsNot(early[0][1], snapshot.modules[1])
+            await reader.read()
+            self.assertTrue(reader.session.reused)
+            with self.assertRaises(protocol.ProtocolError):
+                await reader.read()
+        connect.assert_awaited_once()
+        self.assertTrue(stream.closed)
+        self.assertIsNone(reader.session.stream)
+        self.assertGreater(reader.session.cooldown, 0)
+
+    async def test_learned_limits_and_temporary_basic_read(self):
+        reader = protocol.AdaptiveReader("gateway", 4196, protocol.ReadOptions())
+        reader.restore({"connect_timeout": 6, "overview_timeout": 0, "detail_timeout": 121})
+        self.assertEqual(reader.options.connect_timeout, 6)
+        self.assertEqual(reader.options.overview_timeout, 7)
+        self.assertEqual(reader.options.detail_timeout, 30)
+        stream = ConsoleStream([SHORT + DONE])
+        connect = AsyncMock(return_value=(stream.reader, stream))
+        with patch.object(protocol.asyncio, "open_connection", connect):
+            await reader.read(basic=True)
+        self.assertEqual(stream.requests, [b"pwr\n"])
+        self.assertTrue(reader.options.read_details)
+        self.assertIn("overview_timeout", reader.timings)
+
     async def read(self, stream, **options):
         connect = AsyncMock(return_value=(stream.reader, stream))
         with patch.object(protocol.asyncio, "open_connection", connect):

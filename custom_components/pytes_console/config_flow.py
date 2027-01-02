@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import voluptuous as vol
-
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
@@ -24,6 +23,10 @@ from .protocol import TIMEOUT_LIMITS, read_battery
 
 TIME_OPTIONS = {
     CONF_SCAN_INTERVAL: (DEFAULT_SCAN_INTERVAL, 10, 300),
+    "active_interval": (10, 10, 300),
+    "idle_interval": (60, 10, 300),
+    "active_power": (500, 50, 100000),
+    "reserve_soc": (10, 0, 99),
     **{
         key: (READ_DEFAULTS[key], 5 if key == "detail_timeout" else 1, limit)
         for key, limit in TIMEOUT_LIMITS.items()
@@ -113,8 +116,8 @@ class PytesOptionsFlow(OptionsFlowWithReload):
             )
             for key, (default, minimum, maximum) in TIME_OPTIONS.items()
         }
-        read_details = options.get("read_details", READ_DEFAULTS["read_details"])
-        schema[vol.Required("read_details", default=read_details)] = bool
+        for key in ("read_details", "adaptive_polling", "keep_alive"):
+            schema[vol.Required(key, default=options.get(key, READ_DEFAULTS.get(key, False)))] = bool
         coordinator = getattr(self.config_entry, "runtime_data", None)
         effective = coordinator.reader.options if coordinator else get_read_options(options)
         return self.async_show_form(

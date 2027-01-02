@@ -4,11 +4,17 @@
       "user": {
         "title": "Connect the Pytes console",
         "description": "Enter the address of the transparent TCP server connected to the primary battery's RS232 console.",
-        "data": {"host": "IP address or hostname", "port": "TCP port"}
+        "data": {
+          "host": "IP address or hostname",
+          "port": "TCP port"
+        }
       },
       "reconfigure": {
         "title": "Change the Pytes console address",
-        "data": {"host": "IP address or hostname", "port": "TCP port"}
+        "data": {
+          "host": "IP address or hostname",
+          "port": "TCP port"
+        }
       }
     },
     "error": {
@@ -31,17 +37,28 @@
           "overview_timeout": "Module list timeout (seconds)",
           "command_timeout": "Timeout per detail command (seconds)",
           "detail_timeout": "Time limit for all detail queries in one poll (seconds)",
-          "read_details": "Read module details and cell values"
+          "read_details": "Read module details and cell values",
+          "adaptive_polling": "Adapt polling to power",
+          "active_interval": "Active interval (seconds)",
+          "idle_interval": "Idle interval (seconds)",
+          "active_power": "Active threshold (W)",
+          "reserve_soc": "SOC reserve for estimates (%)",
+          "keep_alive": "Keep TCP connection open"
         },
         "data_description": {
-          "read_details": "Turning this off keeps the module list and its basic readings available. Detail and cell sensors become unavailable."
+          "read_details": "Turning this off keeps the module list and its basic readings available. Detail and cell sensors become unavailable.",
+          "adaptive_polling": "At or above the threshold, use at most the active interval. Below 50 W use at least the idle interval. Otherwise use the normal interval.",
+          "reserve_soc": "Only affects usable energy and runtime estimates. Does not change the BMS.",
+          "keep_alive": "Use only with exclusive console access. Automatically reconnect per poll after faults."
         }
       }
     }
   },
   "entity": {
     "button": {
-      "scan_modules": {"name": "Search for new modules"}
+      "scan_modules": {
+        "name": "Search for new modules"
+      }
     },
     "sensor": {
       "communication_status": {
@@ -52,17 +69,63 @@
           "disconnected": "Disconnected"
         }
       },
-      "module_count": {"name": "Reported modules"},
-      "average_voltage": {"name": "Average battery voltage"},
-      "average_soc": {"name": "Stack SOC"},
-      "average_soh": {"name": "Stack SOH"},
+      "module_count": {
+        "name": "Reported modules"
+      },
+      "average_voltage": {
+        "name": "Average battery voltage"
+      },
+      "average_soc": {
+        "name": "Stack SOC"
+      },
+      "average_soh": {
+        "name": "Stack SOH"
+      },
       "charge_status": {
         "name": "Stack charge status",
-        "state": {"charging": "Charging", "discharging": "Discharging", "idle": "Idle"}
+        "state": {
+          "charging": "Charging",
+          "discharging": "Discharging",
+          "idle": "Idle"
+        }
       },
       "module_deviations": {
         "name": "Module deviations",
-        "state": {"normal": "Normal", "deviation": "Deviation detected", "insufficient_data": "Insufficient data"}
+        "state": {
+          "normal": "Normal",
+          "deviation": "Deviation detected",
+          "insufficient_data": "Insufficient data"
+        }
+      },
+      "total_current": {
+        "name": "Total current"
+      },
+      "total_power": {
+        "name": "Total power"
+      },
+      "usable_energy": {
+        "name": "Usable energy"
+      },
+      "free_energy": {
+        "name": "Free storage capacity"
+      },
+      "time_to_limit": {
+        "name": "Time to full or reserve"
+      },
+      "health_score": {
+        "name": "Health score"
+      },
+      "link_quality": {
+        "name": "Link quality 24 h"
+      },
+      "alerts": {
+        "name": "Alerts",
+        "state": {
+          "ok": "OK",
+          "info": "Info",
+          "warning": "Warning",
+          "critical": "Critical"
+        }
       }
     }
   },
